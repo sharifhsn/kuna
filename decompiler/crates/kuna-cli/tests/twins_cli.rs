@@ -76,6 +76,17 @@ fn a_range_without_an_end_is_skipped_and_a_twinless_pair_is_empty() {
 }
 
 #[test]
+fn paired_drops_a_group_whose_sites_share_a_caller() {
+    // The same range twice: identical bytes, same site, so the caller is the
+    // same one and outlining buys nothing. --paired must drop it.
+    let (stdout, stderr, code) = run_kuna(&[
+        "twins", &fixture(), "--define-function", BODY, "--define-function", BODY, "--paired",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stdout.contains("0x140001000"), "unexpected pairing: {stdout}");
+}
+
+#[test]
 fn no_extents_is_an_error() {
     let (_, stderr, code) = run_kuna(&["twins", &fixture()]);
     assert_eq!(code, 2, "{stderr}");
