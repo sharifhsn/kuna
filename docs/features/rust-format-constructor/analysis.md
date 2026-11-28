@@ -1,5 +1,25 @@
 # One Rust formatting constructor before stderr
 
+The bounded implementation was prepared on main
+`c6509ee05e23bab12327910b292284dafe002e1f`, following proposal #1773, and adds
+the seven-predicate stage `tests/stages/ghangr-rustfmtconstructor.xml`. It is
+built and gated. Its only positive route is the authored assembly caller below:
+no call site in rustc 1.93.1 output at opt-level 0, 1, 2, 3, s or z reaches it.
+At O0 the descriptor is filled from an out-of-line `Argument::new_display` return,
+and from O1 up `Arguments::new` is inlined, so the existing recovery applies. The
+collector sorts symbol and relocation extents once per image, so its cost is
+linear in the symbol table and not in the number of monomorphized constructor
+copies.
+
+The call-frame prerequisite uses a narrow successful-resolution fact on
+`FuncCallSpecs`: only the caller's canonical stack space can establish the
+callee-entry offset, and a clone or failed resolution must prove it again. The
+legacy raw offset remains unchanged for existing consumers. P9 compares exact
+descriptor/payload intervals against both scratch stores and the return slot;
+the template retains the existing mapped readonly data-space proof. The result
+owner must satisfy the full physical RDX:RAX contract; sink words must be exact
+offsets zero/eight of that same owner. Explicit call authority refuses recovery.
+
 This proposal is anchored at official main `6ba47dd2d528fa6d9158c0e92db6ca2d2af9d146`
 (after legacy LLVM names). The observed runtime evidence below was collected with
 the verified `ca4cca67afac570698648031932fb7aaca8e2171` engine. The intervening

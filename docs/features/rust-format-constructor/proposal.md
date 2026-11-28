@@ -4,6 +4,10 @@ This is a docs-first feature proposal because it transports an authenticated
 callee profile from the loader into P9. No production change or new option is
 included. Extend the existing `rustfmt on/all` behavior only after the following
 proof and acceptance gates exist; `off` and C/Go remain unchanged.
+The bounded implementation follows the approved docs-first proposal #1773.
+It transports a complete image-verified callee profile into P9 under the existing
+`rustfmt on/all` option. The requirements below remain the acceptance contract.
+No new option is introduced.
 
 ## First profile and consumer
 
@@ -52,6 +56,10 @@ authored caller, the u64 payload is [C,C+8), the descriptor is [C+8,C+24),
 and the immutable template is in a distinct mapped rodata range. These ranges
 are disjoint from the profile writes, but the implementation must prove that
 from current IR rather than trust the example. `stack_offset` relative to
+from current IR rather than trust the example. The first implementation also
+requires both complete objects in [S+8, function-entry SP) and the same verified
+frame at the sink; disjoint scratch alone cannot establish ownership of storage
+below the caller SP. `stack_offset` relative to
 function entry alone is insufficient for
 that comparison: if the current call-frame relation cannot be proved by existing
 IR, refuse this profile and implement that bounded prerequisite first. Do not
@@ -104,3 +112,9 @@ small serial paired CPU sweep with the same frozen source/spec/compiler inputs.
 Keep collection restricted to exact named constructors on the supported target;
 all other images should pay only the existing target/name filter. No Cargo build,
 implementation, benchmark or publication is part of this proposal snapshot.
+all other images should pay only the existing target/name filter.
+
+The implemented sink also accepts an unlocked empty parameter store only when
+existing `final_input_storage` proves the two eight-byte RDI/RSI inputs in order.
+Recovery must be finalized, error-free, known-model and unshifted. This consumes
+physical call facts already recorded by P4; it does not invent a prototype.

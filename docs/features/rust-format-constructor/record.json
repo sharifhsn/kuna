@@ -1,11 +1,11 @@
 {
-  "proposal": true,
-  "status": "draft proposal; implementation not approved or included",
+  "proposal": false,
+  "status": "bounded implementation; repository gates run",
   "option": "rustfmt",
   "new_option": false,
   "change_kind": "bounded refinement of existing formatting recovery",
-  "parent": "6ba47dd2d528fa6d9158c0e92db6ca2d2af9d146",
-  "parent_tree": "956e47e35b06d54aa58527352cd73eef0153f245",
+  "parent": "c6509ee05e23bab12327910b292284dafe002e1f",
+  "parent_tree": "f4d8994c53befb4b3e03db5cbfdff4874db91d76",
   "owning_phase": "P9 emission, with a P0 per-image protected constructor profile supplied by analysis",
   "first_acceptance": "Rust1.93.1 AMD64 SysV: one complete Arguments::new CALL return, low/high words to stderr, one u64 Display descriptor",
   "prerequisite": "Prove actual call-entry RSP and non-overlap of both exact scratch-store ranges with descriptor, live payload, and template. Refuse unknown frame relations.",
@@ -38,15 +38,17 @@
     ]
   },
   "unchanged_corpus": {
-    "stage_keys": 4682,
-    "xml_files": 806,
+    "inherited_stage_keys": 4702,
+    "candidate_xml_files": 808,
+    "expected_new_stage_keys": 7,
     "catalog_rows": 222
   },
-  "speed_status": "pending implementation; no candidate measurements",
+  "speed_status": "collector indexes symbol and relocation extents once per image; 4,000 constructor copies scan in 3 ms (0.78 s before indexing); C images do not run it",
   "parity_status": "partial authored red only; pinned Hexyl, nominal Debug types, phi transport and format-result typing remain open",
-  "candidate_validation": "not run; docs-only",
-  "production_changes": false,
-  "cargo_started": false,
+  "candidate_validation": "built and gated; rustc 1.93.1 output at opt-level 0, 1, 2, 3, s and z reaches no call site of this route (O0 fills the descriptor through an out-of-line Argument::new_display; O1 and up inline Arguments::new)",
+  "production_changes": true,
+  "cargo_started": true,
   "specimen_execution": false,
-  "publication": false
+  "publication": false,
+  "approved_proposal_pr": 1773
 }
