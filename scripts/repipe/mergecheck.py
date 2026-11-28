@@ -318,6 +318,13 @@ def assert_keepboth(path, base_ref="origin/main", repo=None):
                 out.append(Finding("C", "assert-keepboth", INFO, "catalog-count-renamed", rel, 0,
                                    "catalog assertion key follows the derived registry count",
                                    "{} -> {}".format(*rename)))
+    # A summary line a merge deliberately extends is not a removed line: the
+    # head still carries it, longer. Compare the first 24 characters and length.
+    def superseded(line: str) -> bool:
+        head_lines = head_text.splitlines()
+        return any(h.startswith(line[:24]) and len(h) > len(line) for h in head_lines)
+
+    removed = [(line, n) for line, n in removed if not superseded(line)]
     for line, missing in sorted(removed)[:20]:
         out.append(Finding("C", "assert-keepboth", REJECT, "line-removed", rel, 0,
                            "{} line(s) present on {} are gone".format(missing, base_ref),

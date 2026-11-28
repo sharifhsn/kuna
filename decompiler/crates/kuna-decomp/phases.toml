@@ -6262,3 +6262,22 @@ symptoms = "a rust panic call passes a bare address as its last argument|panic_b
 live_field = "analysis_panicloc"
 live_true = "on"
 live_false = "off"
+
+[[settable]]
+option = "goboundscheck"
+values = "on|off"
+default = "off"
+destructive = true
+phase = "P7"
+subphase = "edge-virtualization"
+strength = "HARD"
+rewind = "P7"
+issue = "declearn-go-bounds"
+summary = "Recover Go implicit slice/array bounds guards by removing a conditional edge to a diverging runtime bounds-panic handler; leaves the guarded access intact."
+use_when = "Opt in for source-level Go structure. The failure arm must contain exactly one compiler runtime bounds call and no stores. This drops explicit panic behavior from C output and can erase arguments used only by a guard. Keep off when auditing bounds checks. Names must be recovered; stripped runtime matching is not implemented."
+example = "option goboundscheck on"
+source_decompiler = "kuna"
+inspiration = "Go 1.27.2 cmd/compile SSA bounds lowering; Oxidizer implicit safety-check recovery"
+change_kind = "opt-in-tool"
+tier = "transform"
+symptoms = "Go slice access guarded by a branch to runtime.panicBounds or runtime.panicIndex|implicit bounds guards inflate recovered CFGs"

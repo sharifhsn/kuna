@@ -644,6 +644,9 @@ kuna_options! { self, p1;
         on_off!(strip_msvc_stack_guard, "MSVC /GS frame-cookie stripping")
     },
     "gobounds" => on_off!(go_bounds, "Go compiler-check folding"),
+    "goboundscheck" => {
+        on_off!(strip_go_bounds_check, "Go bounds-check branch recovery")
+    },
     "rustfmt" => {
         let (mode, msg) = crate::kuna_rustfmt::parse_rustfmt_mode(p1).map_err(KunaError::parse)?;
         self.rust_fmt = mode;

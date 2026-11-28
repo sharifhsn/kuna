@@ -1,7 +1,7 @@
 {
   "data_footer": [
-    5561,
-    5561
+    5574,
+    5574
   ],
   "passing": [
     "data:64-bit logical shift retains unsigned destination",
@@ -3348,6 +3348,7 @@
     "data:angr-mv #5: case 0x53 (83 S) not labelled",
     "data:angr-mv #6: case 0x80 (128) not labelled",
     "data:angr-mv #7: both passes keep the -n branch the legacy case map drops",
+    "data:application panic retained",
     "data:argclobber #1: the caller's side is the shape the option exists for, a clobber on one path of the argument register's join and a dead idiv remainder on the other",
     "data:argclobber #2: and the argument survives with the option ON, because no callee was decompiled first and `target` stated no prototype for the rule to read",
     "data:argclobber #3: the quotient the caller really uses survives both passes",
@@ -4150,10 +4151,12 @@
     "data:globalvalue #7: the conversion reads the value",
     "data:globalvalue #8: the conversion does not read the global",
     "data:globalvalue #9: the strtoul result is stored where the binary stores it",
+    "data:go guard removed only for side-effect-free implicit panic",
     "data:go preserves shift32 extraction",
     "data:go preserves signed_int16 extraction",
     "data:go preserves signed_int32_wide extraction",
     "data:go preserves signed_int8 extraction",
+    "data:go runtime call remains in baseline and both side-effecting handlers",
     "data:gobounds: conditional retained when disabled or non-Go",
     "data:gobounds: every pass retains the indexed load",
     "data:gobounds: global write before panic retained",
@@ -5455,6 +5458,7 @@
     "data:unwindstarts on: the recovered body keeps its 320-byte buffer",
     "data:unwindstarts on: the second unwind-only start joins the inventory (default pass: absent)",
     "data:unwindstarts on: the third unwind-only start joins the inventory (default pass: absent)",
+    "data:user side effect retained",
     "data:value-first interning preserves pointer contract",
     "data:value-first interning preserves value contract",
     "data:varargsave #1: report is variadic after its two named parameters",

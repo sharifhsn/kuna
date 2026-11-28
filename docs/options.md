@@ -528,6 +528,8 @@ Three tiers:
 | do-while loop whose first test always passes | [`looptest`](#looptest----binary--proven--assume-default-proven) |
 | empty do {} while (f()); polling loop | [`looptest`](#looptest----binary--proven--assume-default-proven) |
 | kuna writes do-while where the source and ida write while or for | [`looptest`](#looptest----binary--proven--assume-default-proven) |
+| Go slice access guarded by a branch to runtime.panicBounds or runtime.panicIndex | [`goboundscheck`](#goboundscheck----on--off-default-off-destructive-opt-in) |
+| implicit bounds guards inflate recovered CFGs | [`goboundscheck`](#goboundscheck----on--off-default-off-destructive-opt-in) |
 | a DOS program's globals print as *(short *)0x308e near-pointer dereferences instead of named globals | [`mzdgroup`](#mzdgroup----on--off-default-on) |
 | every function of an MS-DOS executable declares an unsigned short local commented // ds | [`mzdgroup`](#mzdgroup----on--off-default-on) |
 | the same DOS global gets no shared name across functions | [`mzdgroup`](#mzdgroup----on--off-default-on) |
@@ -2039,6 +2041,14 @@ The control surface: each of these can make output worse on the wrong source sha
 - **When to flip:** PROVEN by default. Flip to binary to see each loop where the compiler placed its test (and every rotation guard), for example when matching the output against the disassembly. assume is speculative: it also prints `while (c)` for a loop whose first test the binary skips, which is wrong when the source was a do-while whose test can fail on entry.
 - **Where / provenance:** P8/goto-quality · kuna · structure-recovery · kuna-looptest
 - **Example:** `option looptest binary`
+
+### `goboundscheck` -- on | off, default `off` (destructive opt-in)
+
+- **Symptoms:** Go slice access guarded by a branch to runtime.panicBounds or runtime.panicIndex; implicit bounds guards inflate recovered CFGs.
+- **What it does:** Recover Go implicit slice/array bounds guards by removing a conditional edge to a diverging runtime bounds-panic handler; leaves the guarded access intact.
+- **When to flip:** Opt in for source-level Go structure. The failure arm must contain exactly one compiler runtime bounds call and no stores. This drops explicit panic behavior from C output and can erase arguments used only by a guard. Keep off when auditing bounds checks. Names must be recovered; stripped runtime matching is not implemented.
+- **Where / provenance:** P7/edge-virtualization · kuna · opt-in-tool · declearn-go-bounds
+- **Example:** `option goboundscheck on`
 
 ## Analysis & loader passes
 

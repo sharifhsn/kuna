@@ -1385,6 +1385,8 @@ pub struct ArchContext {
     pub go_bounds: bool,
     /// AArch64 integer division returns zero for a zero divisor.
     pub go_keep_divide_checks: bool,
+    /// (declearn) Rewrite an implicit Go bounds guard to its checked access.
+    pub strip_go_bounds_check: bool,
     /// (kuna) flip negated-guard if/else branches for linearity (option
     /// `branchflip`, opt-in default-off).  Read by
     /// [`ActionBranchFlip`](crate::blockaction::ActionBranchFlip).
@@ -1855,6 +1857,7 @@ impl ArchContext {
             strip_msvc_stack_guard: true, // msvcstackguard (the live gate rides build_arch_handle)
             go_bounds: true,
             go_keep_divide_checks: false,
+            strip_go_bounds_check: false,
             strip_security_check: false, // securitycheck (fixture default-off; the live gate rides build_arch_handle)
             branch_flip: false,          // branchflip (opt-in default-off)
             // C++ Architecture default: analyze_for_loops = true (architecture.cc).

@@ -18,6 +18,23 @@ const DECOMPILE_GROUPS: &[&str] = &[
     "conditionalexe",
 ];
 
+/// `REGEN=1 cargo test -p kuna-decomp --test integration universalaction_listing`
+/// rewrites the snapshot from the schedule, then fails so the diff is read.
+#[test]
+fn regenerate_snapshot_when_asked() {
+    if std::env::var_os("REGEN").is_none() {
+        return;
+    }
+    let sched = universal_sched(None, None, vec![], false);
+    let filter = ActionListFilter::from_names(DECOMPILE_GROUPS.iter().copied());
+    std::fs::write(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/list_action_decompile_snapshot.txt"),
+        sched.list_action_dump(&filter),
+    )
+    .unwrap();
+    panic!("snapshot rewritten");
+}
+
 #[test]
 fn decompile_tree_dump_is_byte_equal_to_snapshot() {
     assert!(

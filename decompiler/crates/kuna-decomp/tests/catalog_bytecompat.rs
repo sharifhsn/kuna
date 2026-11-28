@@ -43,6 +43,18 @@ use kuna_decomp::kuna_phases::{emit_catalog_json, emit_catalog_json_one, lookup_
 /// The captured `phase catalog` output (no program loaded -> no `current`).
 const FIXTURE: &str = include_str!("fixtures/phase_catalog.json");
 
+/// `REGEN=1 cargo test -p kuna-decomp --test integration catalog_bytecompat`
+/// rewrites the fixture from the Rust emitter, then fails so the diff is read.
+#[test]
+fn regenerate_fixture_when_asked() {
+    if std::env::var_os("REGEN").is_none() {
+        return;
+    }
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/phase_catalog.json"),
+        emit_catalog_json(|_| None)).unwrap();
+    panic!("fixture rewritten");
+}
+
 #[test]
 fn full_catalog_matches_cpp_byte_for_byte() {
     // No live values -> the static, no-`current` form the fixture captures.
@@ -80,10 +92,10 @@ fn fixture_has_no_current_field() {
     // phases.toml settableTable (counts asserted in kuna_phases/tests.rs).
     // Every row carries the tier field appended after change_kind.
     // ... and the symptoms array appended after tier (C3).
-fn fixture_has_all_246_settables() {
-    assert_eq!(FIXTURE.matches("\"option\": ").count(), 246);
-    assert_eq!(FIXTURE.matches("\"tier\": ").count(), 246);
-    assert_eq!(FIXTURE.matches("\"symptoms\": ").count(), 246);
+fn fixture_has_all_247_settables() {
+    assert_eq!(FIXTURE.matches("\"option\": ").count(), 247);
+    assert_eq!(FIXTURE.matches("\"tier\": ").count(), 247);
+    assert_eq!(FIXTURE.matches("\"symptoms\": ").count(), 247);
 }
 
 #[test]
