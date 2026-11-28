@@ -312,6 +312,19 @@ impl Funcdata {
     /// flags/type from a symbol entry; the W3 `localmap` placeholder reports no
     /// entry, so [`Funcdata::set_varnode_properties`] (the merged `funcdata.rs`
     /// W4 no-op) is called instead, preserving the call cadence.
+    /// [`Funcdata::new_varnode`] of the unknown type with a creation index taken
+    /// earlier by [`VarnodeBank::reserve_create_index`].
+    pub fn new_varnode_reserved(&mut self, s: int4, m: &Address, index: uint4) -> VarnodeId {
+        let ct = Self::type_base_unknown(s);
+        let vn = self.vbank_mut().create_reserved(s, m.clone(), ct, index);
+        self.assign_high(vn);
+        if s >= self.get_min_laned_size() {
+            self.check_for_laned_register(s, m);
+        }
+        self.set_varnode_properties(vn);
+        vn
+    }
+
     pub fn new_varnode(&mut self, s: int4, m: &Address, ct: Option<Rc<Datatype>>) -> VarnodeId {
         let ct = ct.unwrap_or_else(|| Self::type_base_unknown(s));
         let vn = self.vbank_mut().create(s, m.clone(), ct);
@@ -3203,7 +3216,7 @@ impl AncestorRealistic {
 /// slotmap key's bit pattern is used.  `slotmap` keys expose their packed `u64`
 /// form via `KeyData::as_ffi`; the round-trip is opaque to the IR (the iop-space
 /// value is only ever decoded back to identify the same op).
-fn op_iop_encode(op: OpId) -> uintb {
+pub(crate) fn op_iop_encode(op: OpId) -> uintb {
     use slotmap::Key;
     op.data().as_ffi()
 }
