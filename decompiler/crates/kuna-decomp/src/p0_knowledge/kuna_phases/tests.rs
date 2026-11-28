@@ -56,13 +56,17 @@ fn surface_count_is_101() {
 }
 
 #[test]
-fn settable_count_is_251() {
-    assert_eq!(kuna_num_settables(), 251);
-    assert_eq!(SETTABLE_TABLE.len(), 251);
+fn settable_count_is_252() {
+    assert_eq!(kuna_num_settables(), 252);
+    assert_eq!(SETTABLE_TABLE.len(), 252);
 }
 
 #[test]
-fn tier_counts_are_53_core_134_transform_64_analysis() {
+fn tier_counts_are_53_core_135_transform_64_analysis() {
+fn settable_count_is_252() {
+    assert_eq!(kuna_num_settables(), 252);
+    assert_eq!(SETTABLE_TABLE.len(), 252);
+fn tier_counts_are_53_core_135_transform_64_analysis() {
     let mut core = 0;
     let mut transform = 0;
     let mut analysis = 0;
@@ -74,7 +78,9 @@ fn tier_counts_are_53_core_134_transform_64_analysis() {
             other => panic!("invalid tier {other:?} on {}", s.option),
         }
     }
-    assert_eq!((core, transform, analysis), (53, 134, 64));
+    assert_eq!((core, transform, analysis), (53, 135, 64));
+    // +1 transform for `pushan` (VM devirtualization).
+    assert_eq!((core, transform, analysis), (53, 135, 64));
 }
 
 #[test]
@@ -698,6 +704,10 @@ fn option_values_live_value_present_for_93() {
                             // (kuna) `gowritebarrier`: the same MODE shape;
                             // its live value is `Architecture::go_write_barrier`.
                             | "gowritebarrier"
+                            // (kuna) `pushan`: the same MODE shape
+                            // (`off|auto|on`); its live value is
+                            // `Architecture::pushan_mode`.
+                            | "pushan"
                             // (kuna) `impliedrefs`/`termdup` take an INTEGER
                             // (`2|3|4|<n>`), which the codegen live reader (a
                             // bool `live_true`/`live_false` pair) cannot
@@ -1076,7 +1086,61 @@ fn emit_catalog_json_static_form_brackets_and_commas() {
     // +1 for `mzsweep`; its P1 row sits beside `rawdiscover`.
     // +1 for `readonlyreturns`; its P3 row sits after `loadguardreads`.
     // +1 for `fpuemu`; its P2 row sits beside `decodehalt`.
-    assert_eq!(json.matches("},\n").count(), 250);
+    assert_eq!(json.matches("},\n").count(), 251);
+    // +1 for `retsplitlimit`; its P8 row sits after `retsplitglobal`.
+    // +1 for `deadwaves`; its P3 row sits after `jtsharepartial`.
+    // +1 for `earlyrestart`; its P3 row sits after `deadwaves`.
+    // +1 for `pltlocal`; its P4 row sits after `passthrough`.
+    // +1 for `haltloopguard`; its P3 row sits after `earlyrestart`.
+    // +1 for `truncptrflow`; its P3 row sits after `haltloopguard`.
+    // +1 for `clonephiorder`; its P8 row sits after `rettriangle`.
+    // +1 for `switchrunon`; its P2 row sits after `switchsharedcase`.
+    // +1 for `bejoinpass`; its P4 row sits after `bejoin`.
+    // +1 for `persistcalls`; its P3 row sits after `readonlycalls`.
+    // +1 for `copywaves`; its P3 row sits after `deadwaves`.
+    // +1 for `deadcascade`; its P3 row sits after `copywaves`.
+    // +1 for `valuewitness`; its P1 row sits after `swiftcall`.
+    // +2 for `stubtailcall` (after `mappedflowboundary`) and `gotimportproto` (after `pltlocal`).
+    // +1 for `aggregatefields`; its P5 row sits after `fieldtype`.
+    // +1 for `ppcapu`; its P1 row sits after `ifuncfpret`.
+    // +1 for `exclusivecallret`; its P4 row sits after `exclusivearguse`.
+    // +1 for `copywaves`, its P3 row after `deadwaves`; +1 for `deadcascade`, its P3 row after `copywaves`;
+    // +2 for `armpltslot` and `armcondskip`, their P1 rows beside `armwalkmode`.
+    // +1 for `armderef`, its P1 row after `armwalkmode`.
+    // +1 for `unwindstarts`; its P1 row sits beside `eh_frame_full`.
+    // +1 for `objcrefconst`; its P1 row sits beside `objc`.
+    // +1 for `ptrauthtrap`; its P2 row sits beside `gowritebarrier`.
+    // +1 for `authptrcall`; its P1 row sits beside `peimportcall`.
+    // +1 for `swiftmetadata`; its P1 row sits beside `objc`.
+    // +1 for `swifttypes`, beside it.
+    // +1 for `kernelcache`; its P1 row sits beside `macho-arm64e`.
+    // +1 for `objcivars`; its P1 row sits beside `objcrefconst`.
+    // +1 for `swiftcall`, beside that.
+    // +1 for `objcsdk`; its P1 row sits beside `objcivars`.
+    // +2 for `dyldimage` and `dyldcrossrefs`; their P1 rows follow `swiftdemangle`.
+    // +1 for `gotypeglobals`; its P1 row sits beside `goabi`.
+    // +1 for `flirt`; its P1 row sits beside `fid`.
+    // +1 for `chkstkdarwin`, its P2 row after `msvcftol`.
+    // +1 for `calleeargs`; its P4 row sits after `argclobber`.
+    // +1 for `acleintrinsics`; its P9 row sits after `cortexmpriv`.
+    // +1 for `kernelcache-boot`; its P1 row sits after `kernelcache`.
+    // +1 for `blobs`; its P1 row sits after `strings`.
+    // +1 for `repstring`; its P3 row sits after `strlenscan`.
+    // +1 for `opaquepredicate`; its P3 row sits after `globalarrayanchor`.
+    // +1 for `calltable`; its P1 row sits after `tailcallentry`.
+    // +1 for `stubbinds`; its P1 row sits after `calltable`.
+    // +1 for `thunknames`; its P1 row sits after `stubbinds`.
+    // +1 for `cstringconst`; its P9 row sits after `globalref`.
+    // +1 for `switchextent`; its P2 row sits after `switchmodbound`.
+    // +1 for `switchmerge`; its P8 row sits after `gotonext`.
+    // +1 for `cachereturn`; its P4 row sits after `mixedtailret`.
+    // +1 for `swiftobjcthunk`; its P1 row sits after `swiftcall`.
+    // +1 each for `swifthelpers` and `valuewitness`.
+    // +1 for `bytestorewidth`; its P3 row sits after `globalarrayanchor`.
+    // +1 for `boolbranch`; its P3 row sits after `bytestorewidth`.
+    // +1 for `pushan`; its P2 row sits beside `loweredswitch`.
+    assert_eq!(json.matches("},\n").count(), 251);
+    // +1 for `calleefilledarg`; its P4 row sits after `stackaddrargtrial`.
 }
 
 #[test]

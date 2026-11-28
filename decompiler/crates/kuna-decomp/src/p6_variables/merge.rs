@@ -198,6 +198,10 @@ pub trait MergeContext: HighContext {
     /// Drive `bank.update_cover(high)` across the bank-split (the `updateHigh`
     /// rebuild step; the cache purge stays in [`MergeIntersect`]).
     fn bank_update_cover_for(&mut self, high: HighVariableId);
+    /// Forward stale member Covers to their HighVariables' dirty flags.
+    fn sync_cover_dirty(&mut self) {}
+    /// Rebuild `vn`'s Cover if it is stale (C++ `Varnode::getCover`).
+    fn vn_refresh_cover(&mut self, _vn: VarnodeId) {}
 
     // --- Bank-mediated HighVariable / piece introspection (boundary: variable.rs
     //     does not expose `high->piece`/group offsets/size publicly) ----------
@@ -1075,6 +1079,7 @@ impl MergeIntersect {
         cache: &mut HighIntersectTest,
         a: HighVariableId,
     ) -> bool {
+        ctx.sync_cover_dirty();
         if !ctx.high_is_cover_dirty(a) {
             return true;
         }
@@ -1465,6 +1470,7 @@ impl Merge {
             if ctx.vn_copy_shadow(b, a) {
                 continue; // Intersection with a or shadows of a is allowed
             }
+            ctx.vn_refresh_cover(b);
             let bcover = ctx.vn_cover_ref(b);
             if 2 == bcover.intersect(&high_cover) {
                 return true;
@@ -1484,6 +1490,7 @@ impl Merge {
                     if ctx.vn_partial_copy_shadow(b, a, off) {
                         continue;
                     }
+                    ctx.vn_refresh_cover(b);
                     let bcover = ctx.vn_cover_ref(b);
                     if 2 == bcover.intersect(&high_cover) {
                         return true;

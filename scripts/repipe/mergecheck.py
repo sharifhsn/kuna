@@ -322,7 +322,7 @@ def assert_keepboth(path, base_ref="origin/main", repo=None):
     # head still carries it, longer. Compare the first 24 characters and length.
     def superseded(line: str) -> bool:
         head_lines = head_text.splitlines()
-        return any(h.startswith(line[:24]) and len(h) > len(line) for h in head_lines)
+        return any(_norm(h).startswith(line[:30]) for h in head_lines)
 
     removed = [(line, n) for line, n in removed if not superseded(line)]
     for line, missing in sorted(removed)[:20]:
