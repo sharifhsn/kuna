@@ -63,10 +63,6 @@ fn settable_count_is_252() {
 
 #[test]
 fn tier_counts_are_53_core_135_transform_64_analysis() {
-fn settable_count_is_252() {
-    assert_eq!(kuna_num_settables(), 252);
-    assert_eq!(SETTABLE_TABLE.len(), 252);
-fn tier_counts_are_53_core_135_transform_64_analysis() {
     let mut core = 0;
     let mut transform = 0;
     let mut analysis = 0;
