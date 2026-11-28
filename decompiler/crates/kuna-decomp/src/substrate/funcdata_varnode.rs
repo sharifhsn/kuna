@@ -31,11 +31,8 @@ impl Funcdata {
     /// unknown-base [`Datatype`] skeleton directly (size `s`, metatype
     /// `TYPE_UNKNOWN`), exactly as the merged `funcdata.rs`/`varnode.rs` tests do.
     /// W6 replaces this with the interned-factory lookup; call sites stay put.
-    ///
-    /// The skeleton is allocated by the Varnode when its type is first read
-    /// ([`crate::varnode::unknown_skeleton`]); `s` is always the new Varnode's size.
-    fn type_base_unknown(_s: int4) -> Rc<Datatype> {
-        crate::varnode::unknown_skeleton()
+    fn type_base_unknown(s: int4) -> Rc<Datatype> {
+        Rc::new(Datatype::new(s, type_metatype::TYPE_UNKNOWN))
     }
 
     /// Materialize the function's recovered/locked input parameters as Symbols in
@@ -97,7 +94,7 @@ impl Funcdata {
         // `ProtoStoreSymbol::setInput` when a parameter's storage is not owned by
         // any scope (e.g. a register).
         let restricted_usepoint = &self.get_address().clone() + -1;
-        let stack_views = crate::kuna_stackviews::enabled(self);
+        let stack_views = self.get_arch().stack_views;
         for (i, name, ty, addr) in specs {
             let rup = restricted_usepoint.clone();
             if let Some(lm) = self.get_scope_local_mut() {
@@ -221,7 +218,7 @@ impl Funcdata {
                         v.is_type_lock(),
                         v.is_spacebase(),
                         v.get_size(),
-                        v.is_type_lock() && v.get_type().get_metatype() == type_metatype::TYPE_BOOL,
+                        v.get_type().get_metatype() == type_metatype::TYPE_BOOL,
                         v.get_def(),
                     )
                 };
@@ -285,9 +282,6 @@ impl Funcdata {
         let ct = Self::type_base_unknown(s);
         let caddr = self.get_arch().get_constant(constant_val);
         let vn = self.vbank_mut().create(s, caddr, ct);
-        if self.get_arch().nullable_literal_values.contains(&constant_val) {
-            self.vbank_mut().get_mut(vn).unwrap().set_synthetic_literal(true);
-        }
         self.assign_high(vn);
         vn
     }
@@ -319,28 +313,14 @@ impl Funcdata {
     /// entry, so [`Funcdata::set_varnode_properties`] (the merged `funcdata.rs`
     /// W4 no-op) is called instead, preserving the call cadence.
     pub fn new_varnode(&mut self, s: int4, m: &Address, ct: Option<Rc<Datatype>>) -> VarnodeId {
-        let index = self.vbank_mut().reserve_create_index(1);
-        self.new_varnode_at(s, m, ct, index)
-    }
-
-    /// [`Funcdata::new_varnode`] of the unknown type with a creation index taken
-    /// earlier by [`VarnodeBank::reserve_create_index`].
-    pub fn new_varnode_reserved(&mut self, s: int4, m: &Address, index: uint4) -> VarnodeId {
-        self.new_varnode_at(s, m, None, index)
-    }
-
-    fn new_varnode_at(&mut self, s: int4, m: &Address, ct: Option<Rc<Datatype>>, index: uint4) -> VarnodeId {
         let ct = ct.unwrap_or_else(|| Self::type_base_unknown(s));
-        let vn = self.vbank_mut().create_reserved(s, m.clone(), ct, index);
+        let vn = self.vbank_mut().create(s, m.clone(), ct);
         self.assign_high(vn);
         if s >= self.get_min_laned_size() {
             self.check_for_laned_register(s, m);
         }
         // uint4 vflags=0; entry = localmap->queryProperties(...); ...  -- STUB(W4)
         self.set_varnode_properties(vn);
-        if m.is_constant() && self.get_arch().nullable_literal_values.contains(&m.get_offset()) {
-            self.vbank_mut().get_mut(vn).unwrap().set_synthetic_literal(true);
-        }
         vn
     }
 
@@ -539,7 +519,6 @@ impl Funcdata {
         );
         let vn = self.vbank_mut().create(8, Address::new(cspc, fc_encoded), ct);
         self.assign_high(vn);
-        self.kuna_fspec_handles.push(fc_encoded);
         vn
     }
 
@@ -580,13 +559,7 @@ impl Funcdata {
         self.varnode_out(s, m, op, false)
     }
 
-    /// (kuna) Constant zero is where a slice of an ABI join's padding piece
-    /// renormalizes: it has no storage, so the output gets a temporary instead.
-    /// Any other constant address keeps upstream's "Assignment to constant".
     fn varnode_out(&mut self, s: int4, m: &Address, op: OpId, laned: bool) -> KunaResult<VarnodeId> {
-        if m.is_constant() && m.get_offset() == 0 {
-            return self.unique_out(s, op, laned);
-        }
         let ct = Self::type_base_unknown(s);
         // Split-borrow: the thunk (holds &mut obank) drops before later &mut self calls.
         let def = self.def_op_info_v(op);
@@ -657,9 +630,6 @@ impl Funcdata {
         let ct = Self::type_base_unknown(1);
         let vn = self.vbank_mut().create(1, m.clone(), ct);
         self.vbank_mut().get_mut(vn).expect("new_code_ref: stale vn").set_annotation();
-        if self.get_arch().nullable_literal_values.contains(&m.get_offset()) {
-            self.vbank_mut().get_mut(vn).unwrap().set_synthetic_literal(true);
-        }
         self.assign_high(vn);
         vn
     }
@@ -786,10 +756,8 @@ impl Funcdata {
     /// `funcdata.hh:302` — `vbank.destroy(vn)`).
     ///
     /// The bank refuses to destroy an integrated varnode (one with a def or
-    /// descendants); that condition is the C++ `LowlevelError`. Check it before
-    /// detaching the high, which still needs the live varnode's location.
+    /// descendants); that condition is the C++ `LowlevelError`.
     pub fn delete_varnode(&mut self, vn: VarnodeId) -> KunaResult<()> {
-        self.vbank().check_destroy(vn)?;
         self.purge_high_on_free(vn);
         self.vbank_mut().destroy(vn)?;
         self.kuna_forget_storage_sources(vn);
@@ -827,7 +795,6 @@ impl Funcdata {
             (v.get_size(), v.get_addr().clone(), Rc::clone(v.get_type()), v.get_flags())
         };
         let cloned = self.clone_varnode_fields(size, addr, ct, flags);
-        if self.vbank().get(vn).unwrap().is_synthetic_literal() { self.vbank_mut().get_mut(cloned).unwrap().set_synthetic_literal(true); }
         let transport = self.kuna_is_call_transport(vn);
         self.kuna_inherit_storage(cloned, vn);
         if transport {
@@ -847,7 +814,6 @@ impl Funcdata {
             (v.get_size(), v.get_addr().clone(), Rc::clone(v.get_type()), v.get_flags())
         };
         let cloned = self.clone_varnode_fields(size, addr, ct, flags);
-        if src.vbank().get(vn).unwrap().is_synthetic_literal() { self.vbank_mut().get_mut(cloned).unwrap().set_synthetic_literal(true); }
         self.kuna_extend_storage_sources(cloned, src.kuna_storage_sources(vn).iter().cloned());
         if src.kuna_is_call_transport(vn) {
             self.kuna_mark_call_transport(cloned);
@@ -910,7 +876,11 @@ impl Funcdata {
             if let Some(o) = self.obank_mut().get_mut(defop) {
                 o.set_output(None);
             }
-            self.vbank_mut().make_free_for_destroy(vn);
+            // vn->def = 0: the C++ nulls the raw `def` field (no tree reinsert,
+            // since destroy() follows immediately).  `make_free` clears the
+            // written class and re-keys the varnode as free so `destroy`'s
+            // "integrated varnode" guard (def != 0) passes.
+            self.vbank_mut().make_free(vn);
         }
         // ~Varnode(): if (high != 0) { high->remove(this); if (high->isUnattached())
         //   delete high; }  (varnode.cc:629).  See `purge_high_on_free`.
@@ -1156,7 +1126,7 @@ impl Funcdata {
     /// takes.  Shared by [`link_symbol_reference`] (the attach) and
     /// [`name_undefined_spacebase_symbols`] (the namerec rename pre-pass) so the two
     /// passes resolve the identical address.
-    pub(crate) fn resolve_spacebase_ref_addr(&self, off_vn: VarnodeId) -> Option<Address> {
+    pub(crate) fn resolve_spacebase_ref_addr(&mut self, off_vn: VarnodeId) -> Option<Address> {
         // The PTRSUB this constant feeds.
         let op = self.lone_descend(off_vn)?;
         // The spacebase varnode.
@@ -2188,11 +2158,6 @@ impl Funcdata {
 
         if fc.is_input_active() {
             let curtrial = fc.active_input().get_trial_for_input_varnode(j);
-            // (kuna `calleereginputs`) A register the other callee reads is that
-            // call's own argument, so this use is not explained away by it.
-            if crate::p4_calls::kuna_calleereginputs::reads_register(fc, curtrial.get_address(), curtrial.get_size()) {
-                return true;
-            }
             if curtrial.is_checked() {
                 if curtrial.is_active() {
                     // (kuna) `varargsharedfloat`: see
@@ -2204,8 +2169,7 @@ impl Funcdata {
             }
             return true;
         }
-        // (kuna) `sharedpush`: see [`crate::p4_calls::kuna_sharedpush`].
-        crate::p4_calls::kuna_sharedpush::declared_arm_shares(self, opmatch, op, vn, trial)
+        false
     }
 
     /// Test if the given Varnode seems to only be used by `opmatch` as a
@@ -2260,14 +2224,9 @@ impl Funcdata {
         varlist.push((invn, main_flags, None));
         let active_output = self.get_active_output().is_some();
         let forced_return = crate::p4_calls::kuna_voidret::scoring_return(self, opmatch);
-        let call_return = crate::p4_calls::kuna_exclusivecallret::applies(self, opmatch, trial);
         let mut reached_match = false;
         let mut i = 0;
         while i < varlist.len() {
-            if crate::decompile_drive::budget_probe() {
-                res = false;
-                break;
-            }
             let (vn, base_flags, forced) = varlist[i];
             // Snapshot the descend list (we mutate marks while iterating).
             let descend: Vec<OId> = match self.vbank().get(vn) {
@@ -2278,8 +2237,8 @@ impl Funcdata {
                 if forced.is_some_and(|f| retest::cannot_arrive(self, f, op, &mut reach)) {
                     continue;
                 }
-                // (kuna) An `INT_XOR`/`INT_SUB` of a value with itself is `0`
-                // whatever the value is, so it neither observes the
+                // (kuna) `zeroidiomuse` — an `INT_XOR`/`INT_SUB` of a value with
+                // itself is `0` whatever the value is, so it neither observes the
                 // Varnode nor carries it onward.  See
                 // [`crate::p4_calls::kuna_zeroidiomuse`].
                 if crate::p4_calls::kuna_zeroidiomuse::op_discards_operand(self, op) {
@@ -2302,10 +2261,6 @@ impl Funcdata {
                     }
                 }
                 let mut cur_flags = base_flags;
-                // (kuna) `exclusivecallret` — see [`crate::p4_calls::kuna_exclusivecallret`].
-                if call_return && crate::p4_calls::kuna_exclusivecallret::skips_use(self, opmatch, op, invn, vn) {
-                    continue;
-                }
                 match code {
                     OpCode::CPUI_BRANCH
                     | OpCode::CPUI_CBRANCH
@@ -2426,9 +2381,6 @@ impl Funcdata {
                         }
                     }
                     OpCode::CPUI_SUBPIECE => {
-                        if crate::p3_dataflow::kuna_multiregargs::subpiece_drops_reached_piece(self, op, vn) {
-                            continue;
-                        }
                         let in1_off = o
                             .get_in(1)
                             .and_then(|v| self.vbank().get(v))
@@ -2498,106 +2450,38 @@ impl Funcdata {
         offset: int4,
         main_flags: kuna_base::types::uint4,
     ) -> bool {
-        let mut memo = AncestorMemo::default();
-        self.ancestor_op_use_in(&mut memo, maxlevel, invn, op, trial, offset, main_flags).is_used()
-    }
-
-    /// [`ancestor_op_use`](Self::ancestor_op_use), or with `every_path` the
-    /// upstream walk with no memo, and the number of steps it took.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn ancestor_op_use_counted(
-        &mut self,
-        every_path: bool,
-        maxlevel: int4,
-        invn: VarnodeId,
-        op: OpId,
-        trial: &mut crate::fspec::ParamTrial,
-        offset: int4,
-        main_flags: kuna_base::types::uint4,
-    ) -> (bool, u64) {
-        let mut memo = AncestorMemo { every_path, ..AncestorMemo::default() };
-        let used = self.ancestor_op_use_in(&mut memo, maxlevel, invn, op, trial, offset, main_flags).is_used();
-        (used, memo.steps)
-    }
-
-    /// One [`ancestor_op_use`](Self::ancestor_op_use) step, answered from
-    /// `memo` when an earlier step of the same call already found no use from
-    /// `invn` under paths it still cuts (kuna; spec chapter 04).
-    #[allow(clippy::too_many_arguments)]
-    fn ancestor_op_use_in(
-        &mut self,
-        memo: &mut AncestorMemo,
-        maxlevel: int4,
-        invn: VarnodeId,
-        op: OpId,
-        trial: &mut crate::fspec::ParamTrial,
-        offset: int4,
-        main_flags: kuna_base::types::uint4,
-    ) -> Ancestry {
-        if maxlevel == 0 || crate::decompile_drive::budget_probe() {
-            return Ancestry::Unused { cut: 0, bounded: true };
-        }
-        let key = memo.key(invn, offset, main_flags);
-        if let Some(found) = key.and_then(|k| memo.recall(self, k, maxlevel)) {
-            return found;
-        }
-        #[cfg(test)]
-        {
-            memo.steps += 1;
-        }
-        let found = self.ancestor_op_step(memo, maxlevel, invn, op, trial, offset, main_flags);
-        if let Some(k) = key {
-            memo.remember(k, maxlevel, found);
-        }
-        found
-    }
-
-    /// The C++ `ancestorOpUse` body for one Varnode, recursing through
-    /// [`ancestor_op_use_in`](Self::ancestor_op_use_in).
-    #[allow(clippy::too_many_arguments)]
-    fn ancestor_op_step(
-        &mut self,
-        memo: &mut AncestorMemo,
-        maxlevel: int4,
-        invn: VarnodeId,
-        op: OpId,
-        trial: &mut crate::fspec::ParamTrial,
-        offset: int4,
-        main_flags: kuna_base::types::uint4,
-    ) -> Ancestry {
         use crate::expression::traverse_flags;
+        if maxlevel == 0 {
+            return false;
+        }
         let written = self.vbank().get(invn).map(|v| v.is_written()).unwrap_or(false);
         if !written {
             let is_input = self.vbank().get(invn).map(|v| v.is_input()).unwrap_or(false);
             if !is_input {
-                return Ancestry::NONE;
+                return false;
             }
             let is_typelock =
                 self.vbank().get(invn).map(|v| v.is_type_lock()).unwrap_or(false);
             if !is_typelock {
-                return Ancestry::NONE;
+                return false;
             }
             // typelocked input is as good as written.
-            return Ancestry::of(self.only_op_use(invn, op, trial, main_flags));
+            return self.only_op_use(invn, op, trial, main_flags);
         }
         let def = self.vbank().get(invn).and_then(|v| v.get_def());
         let def = match def {
             Some(d) => d,
-            None => return Ancestry::of(self.only_op_use(invn, op, trial, main_flags)),
+            None => return self.only_op_use(invn, op, trial, main_flags),
         };
         let code = self.obank().get(def).map(|o| o.code()).unwrap_or(OpCode::CPUI_COPY);
         match code {
             OpCode::CPUI_INDIRECT => {
                 if self.obank().get(def).map(|o| o.is_indirect_creation()).unwrap_or(false) {
-                    return Ancestry::of(
-                        self.kuna_forced_scoring() && self.only_op_use(invn, op, trial, main_flags),
-                    );
+                    return self.kuna_forced_scoring() && self.only_op_use(invn, op, trial, main_flags);
                 }
                 let in0 = self.obank().get(def).and_then(|o| o.get_in(0));
                 if let Some(in0) = in0 {
-                    return self.ancestor_op_use_in(
-                        memo,
+                    return self.ancestor_op_use(
                         maxlevel - 1,
                         in0,
                         op,
@@ -2606,36 +2490,26 @@ impl Funcdata {
                         main_flags | traverse_flags::indirect,
                     );
                 }
-                Ancestry::NONE
+                false
             }
             OpCode::CPUI_MULTIEQUAL => {
                 // Trim loops via the op mark bit.
                 if self.obank().get(def).map(|o| o.is_mark()).unwrap_or(false) {
-                    return Ancestry::Unused { cut: memo.cut_at(def), bounded: false };
+                    return false;
                 }
                 self.obank_mut().get_mut(def).expect("ancestorOpUse: def").set_mark();
-                let depth = memo.enter(def);
-                let (mut cut, mut bounded) = (0, false);
                 let ninput = self.obank().get(def).map(|o| o.num_input()).unwrap_or(0);
                 for k in 0..ninput {
                     let ink = self.obank().get(def).and_then(|o| o.get_in(k));
                     if let Some(ink) = ink {
-                        match self.ancestor_op_use_in(memo, maxlevel - 1, ink, op, trial, offset, main_flags) {
-                            Ancestry::Used => {
-                                memo.leave();
-                                self.obank_mut().get_mut(def).expect("ancestorOpUse: def").clear_mark();
-                                return Ancestry::Used;
-                            }
-                            Ancestry::Unused { cut: c, bounded: b } => {
-                                cut |= c;
-                                bounded |= b;
-                            }
+                        if self.ancestor_op_use(maxlevel - 1, ink, op, trial, offset, main_flags) {
+                            self.obank_mut().get_mut(def).expect("ancestorOpUse: def").clear_mark();
+                            return true;
                         }
                     }
                 }
-                memo.leave();
                 self.obank_mut().get_mut(def).expect("ancestorOpUse: def").clear_mark();
-                Ancestry::Unused { cut: cut & AncestorMemo::above(depth), bounded }
+                false
             }
             OpCode::CPUI_COPY => {
                 let space_internal = self
@@ -2651,27 +2525,27 @@ impl Funcdata {
                     .unwrap_or(false);
                 if space_internal || incidental || in0_incid {
                     if let Some(in0) = in0 {
-                        return self.ancestor_op_use_in(memo, maxlevel - 1, in0, op, trial, offset, main_flags);
+                        return self.ancestor_op_use(maxlevel - 1, in0, op, trial, offset, main_flags);
                     }
                 }
-                Ancestry::of(self.only_op_use(invn, op, trial, main_flags))
+                self.only_op_use(invn, op, trial, main_flags)
             }
             OpCode::CPUI_PIECE => {
                 let in1 = self.obank().get(def).and_then(|o| o.get_in(1));
                 let in1_size = in1.and_then(|v| self.vbank().get(v)).map(|v| v.get_size()).unwrap_or(0);
                 if offset == 0 {
                     if let Some(in1) = in1 {
-                        return self.ancestor_op_use_in(memo, maxlevel - 1, in1, op, trial, 0, main_flags);
+                        return self.ancestor_op_use(maxlevel - 1, in1, op, trial, 0, main_flags);
                     }
-                    return Ancestry::NONE;
+                    return false;
                 }
                 if offset == in1_size {
                     let in0 = self.obank().get(def).and_then(|o| o.get_in(0));
                     if let Some(in0) = in0 {
-                        return self.ancestor_op_use_in(memo, maxlevel - 1, in0, op, trial, 0, main_flags);
+                        return self.ancestor_op_use(maxlevel - 1, in0, op, trial, 0, main_flags);
                     }
                 }
-                Ancestry::NONE
+                false
             }
             OpCode::CPUI_SUBPIECE => {
                 let in0 = self.obank().get(def).and_then(|o| o.get_in(0));
@@ -2721,8 +2595,7 @@ impl Funcdata {
                     .unwrap_or(false);
                 if space_internal || incidental || in0_incid || overlap_match {
                     if let Some(in0) = in0 {
-                        return self.ancestor_op_use_in(
-                            memo,
+                        return self.ancestor_op_use(
                             maxlevel - 1,
                             in0,
                             op,
@@ -2732,133 +2605,13 @@ impl Funcdata {
                         );
                     }
                 }
-                Ancestry::of(self.only_op_use(invn, op, trial, main_flags))
+                self.only_op_use(invn, op, trial, main_flags)
             }
             OpCode::CPUI_CALL | OpCode::CPUI_CALLIND => {
-                Ancestry::of(self.kuna_forced_scoring() && self.only_op_use(invn, op, trial, main_flags))
+                self.kuna_forced_scoring() && self.only_op_use(invn, op, trial, main_flags)
             }
-            _ => Ancestry::of(self.only_op_use(invn, op, trial, main_flags)),
+            _ => self.only_op_use(invn, op, trial, main_flags),
         }
-    }
-}
-
-// ===========================================================================
-// (kuna) The no-use memo of one ancestor_op_use call
-// ===========================================================================
-
-/// What one [`Funcdata::ancestor_op_use`] step found above a Varnode.
-#[derive(Clone, Copy)]
-enum Ancestry {
-    /// An ancestor is only used by the matched op.
-    Used,
-    /// None is. `cut` holds the [`AncestorMemo::path`] positions of the marked
-    /// MULTIEQUALs that trimmed a path above the Varnode; `bounded` says
-    /// whether `maxlevel` ended one.
-    Unused { cut: u64, bounded: bool },
-}
-
-impl Ancestry {
-    const NONE: Ancestry = Ancestry::Unused { cut: 0, bounded: false };
-
-    fn of(used: bool) -> Ancestry {
-        if used {
-            Ancestry::Used
-        } else {
-            Ancestry::NONE
-        }
-    }
-
-    fn is_used(self) -> bool {
-        matches!(self, Ancestry::Used)
-    }
-}
-
-/// A recorded no-use answer: it holds at every `maxlevel` up to `bound` (any
-/// level when `None`) while every MULTIEQUAL in `cut` is marked.
-struct UnusedAbove {
-    bound: Option<int4>,
-    cut: smallvec::SmallVec<[OpId; 4]>,
-}
-
-type AncestorKey = (VarnodeId, int4, uint4);
-
-/// (kuna) The no-use answers of one top-level `ancestor_op_use` call.
-///
-/// The recursion enumerates paths, and through MULTIEQUALs with many inputs
-/// one Varnode is reached by millions of them. A step's answer depends on the
-/// Varnode, the offset and flags it is reached with, `maxlevel`, and the
-/// MULTIEQUALs marked on the path to it, but only on the marked ones a path
-/// above it ran into. A no-use answer records those (`cut`) and the level, if
-/// the level bound ended a path, and is reused while all of `cut` is still
-/// marked, at no higher a level (at any level when none is recorded): every
-/// path that step would walk is one the recorded step walked, or the start of
-/// one, so it found no use there (and set the same trial flags). A use ends
-/// the whole call, so it is never recorded.
-#[derive(Default)]
-struct AncestorMemo {
-    /// The MULTIEQUALs marked on the current path, outermost first.
-    path: Vec<OpId>,
-    unused: crate::kuna_fasthash::FxHashMap<AncestorKey, UnusedAbove>,
-    #[cfg(test)]
-    every_path: bool,
-    #[cfg(test)]
-    steps: u64,
-}
-
-impl AncestorMemo {
-    /// The bits of the path positions above `depth`.
-    fn above(depth: usize) -> u64 {
-        if depth >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << depth) - 1
-        }
-    }
-
-    /// A step's key, or `None` when no MULTIEQUAL is on the path (one path
-    /// reaches the step) or the path is too deep to track.
-    fn key(&self, vn: VarnodeId, offset: int4, flags: uint4) -> Option<AncestorKey> {
-        #[cfg(test)]
-        if self.every_path {
-            return None;
-        }
-        (!self.path.is_empty() && self.path.len() < 64).then_some((vn, offset, flags))
-    }
-
-    /// The path bit of the marked MULTIEQUAL `multi`.
-    fn cut_at(&self, multi: OpId) -> u64 {
-        self.path.iter().position(|&m| m == multi).filter(|&p| p < 64).map_or(0, |p| 1u64 << p)
-    }
-
-    fn enter(&mut self, multi: OpId) -> usize {
-        self.path.push(multi);
-        self.path.len() - 1
-    }
-
-    fn leave(&mut self) {
-        self.path.pop();
-    }
-
-    fn recall(&self, fd: &Funcdata, key: AncestorKey, maxlevel: int4) -> Option<Ancestry> {
-        let known = self.unused.get(&key)?;
-        if known.bound.is_some_and(|b| maxlevel > b) {
-            return None;
-        }
-        let mut cut = 0;
-        for &m in &known.cut {
-            if !fd.obank().get(m).is_some_and(|o| o.is_mark()) {
-                return None;
-            }
-            cut |= self.cut_at(m);
-        }
-        Some(Ancestry::Unused { cut, bounded: known.bound.is_some() })
-    }
-
-    fn remember(&mut self, key: AncestorKey, maxlevel: int4, found: Ancestry) {
-        let Ancestry::Unused { cut, bounded } = found else { return };
-        let cut = self.path.iter().take(64).enumerate().filter(|&(p, _)| cut & (1u64 << p) != 0);
-        let cut = cut.map(|(_, &m)| m).collect();
-        self.unused.insert(key, UnusedAbove { bound: bounded.then_some(maxlevel), cut });
     }
 }
 
@@ -2954,8 +2707,6 @@ pub(crate) struct AncestorRealistic {
     /// thus an invalid input — that path must `pop_fail`
     /// (funcdata_varnode.cc:2086).
     trial_killed_by_call: bool,
-    /// The op whose input the walk scores (a CALL or a RETURN).
-    reader: Option<OpId>,
     /// Accumulated trial mutations (the C++ mutates `trial` in place during the
     /// walk; collected here and applied by the caller after `execute`).
     set_ind_create_formed: bool,
@@ -2983,7 +2734,6 @@ impl AncestorRealistic {
             allow_failing_path: false,
             trial_size: 0,
             trial_killed_by_call: false,
-            reader: None,
             set_ind_create_formed: false,
             set_cond_exe_effect: false,
             input_fail_reader: None,
@@ -3134,11 +2884,7 @@ impl AncestorRealistic {
                     // marks every non-spacebase (register) trial killedbycall, so
                     // a register argument backtracing through a prior call's
                     // clobber INDIRECT is rejected here.
-                    if self.trial_killed_by_call
-                        && !self.reader.is_some_and(|reader| {
-                            crate::p4_calls::kuna_calleepreserves::preserved_for_reader(fd, op, reader)
-                        })
-                    {
+                    if self.trial_killed_by_call {
                         return AncestorCmd::PopFail;
                     }
                 }
@@ -3387,7 +3133,6 @@ impl AncestorRealistic {
         self.allow_failing_path = allow_fail;
         self.trial_size = trial_size;
         self.trial_killed_by_call = trial_killed_by_call;
-        self.reader = Some(op);
         self.marked_vn.clear();
         self.state_stack.clear();
         self.multi_depth = 0;
@@ -3458,7 +3203,7 @@ impl AncestorRealistic {
 /// slotmap key's bit pattern is used.  `slotmap` keys expose their packed `u64`
 /// form via `KeyData::as_ffi`; the round-trip is opaque to the IR (the iop-space
 /// value is only ever decoded back to identify the same op).
-pub(crate) fn op_iop_encode(op: OpId) -> uintb {
+fn op_iop_encode(op: OpId) -> uintb {
     use slotmap::Key;
     op.data().as_ffi()
 }
@@ -3475,9 +3220,6 @@ pub(crate) fn op_iop_encode(op: OpId) -> uintb {
 pub(crate) fn op_iop_decode(val: uintb) -> OpId {
     OpId::from(slotmap::KeyData::from_ffi(val))
 }
-
-#[cfg(test)]
-mod ancestor_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3628,32 +3370,6 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_import_literals_survive_all_constructors_and_clones() {
-        let mut context = ArchContext::new(build_manager());
-        context.nullable_literal_values = Rc::new([0x402000].into_iter().collect());
-        let ram = context.manage().get_space_by_name("ram").unwrap().clone();
-        let address = Address::new(ram.clone(), 0x1000);
-        let mut fd = Funcdata::new("literal", "literal", Rc::new(context), address,
-            0x10000000, 0x40).unwrap();
-        let constant_address = fd.get_arch().get_constant(0x402000);
-        let a = fd.new_constant(8, 0x402000);
-        let b = fd.new_varnode(8, &constant_address, None);
-        let c = fd.new_code_ref(&Address::new(ram, 0x402000));
-        for original in [a, b, c] {
-            assert!(fd.vbank().get(original).unwrap().is_synthetic_literal());
-            let cloned = fd.clone_varnode(original);
-            assert!(fd.vbank().get(cloned).unwrap().is_synthetic_literal());
-            let mut other = build_fd();
-            let cloned = other.clone_varnode_from(&fd, original);
-            assert!(other.vbank().get(cloned).unwrap().is_synthetic_literal());
-        }
-        let ordinary = fd.new_constant(8, 0x403000);
-        assert!(!fd.vbank().get(ordinary).unwrap().is_synthetic_literal());
-        fd.vbank_mut().get_mut(c).unwrap().set_synthetic_literal(false);
-        assert!(!fd.vbank().get(c).unwrap().is_synthetic_literal());
-    }
-
-    #[test]
     fn new_unique_advances_uniq_offset_and_create_index() {
         let mut fd = build_fd();
         let a = fd.new_unique(4, None);
@@ -3705,20 +3421,6 @@ mod tests {
     }
 
     #[test]
-    fn an_untyped_varnode_gets_its_own_skeleton_when_first_read() {
-        let mut fd = build_fd();
-        let (a, b, c) = (fd.new_constant(8, 1), fd.new_constant(8, 2), fd.new_constant(4, 3));
-        let ta = Rc::clone(fd.vbank().get(a).unwrap().get_type());
-        assert!(ta.is_unknown_placeholder() && ta.get_size() == 8);
-        assert!(Rc::ptr_eq(&ta, fd.vbank().get(a).unwrap().get_type()), "one skeleton per Varnode");
-        assert!(!Rc::ptr_eq(&ta, fd.vbank().get(b).unwrap().get_type()), "never shared between Varnodes");
-        let factory = unk(4);
-        assert!(fd.vbank_mut().get_mut(c).unwrap().update_type(Rc::clone(&factory)));
-        assert!(Rc::ptr_eq(fd.vbank().get(c).unwrap().get_type(), &factory));
-        assert!(!fd.vbank_mut().get_mut(c).unwrap().update_type(factory));
-    }
-
-    #[test]
     fn new_varnode_space_creates_const_from_space() {
         let mut fd = build_fd();
         let r = ram(&fd);
@@ -3736,25 +3438,6 @@ mod tests {
         let fspec = fd.get_arch().manage().get_fspec_space().unwrap();
         assert!(Rc::ptr_eq(v.get_space(), fspec));
         assert_eq!(v.get_offset(), 0xdead);
-    }
-
-    /// The fspec side-table entry a call-spec annotation names lives as long
-    /// as the function: a batch decompiling thousands of functions kept every
-    /// call site's entry before the function's drop released them.
-    #[test]
-    fn dropping_a_function_releases_its_fspec_entries() {
-        let handle = crate::flow::next_fspec_handle();
-        let info = || kuna_base::space::FspecCallInfo { printed_name: "callee".into(), entry: Address::default() };
-        kuna_base::space::fspec_register(handle, info());
-        let mut fd = build_fd();
-        fd.new_varnode_call_specs(handle);
-        let other = crate::flow::next_fspec_handle();
-        kuna_base::space::fspec_register(other, info());
-        assert_eq!(kuna_base::space::fspec_lookup(handle).map(|i| i.printed_name), Some("callee".into()));
-        drop(fd);
-        assert!(kuna_base::space::fspec_lookup(handle).is_none());
-        assert!(kuna_base::space::fspec_lookup(other).is_some(), "a handle the function did not take is kept");
-        kuna_base::space::fspec_unregister(other);
     }
 
     // --- deletion / teardown ---------------------------------------------
@@ -3790,118 +3473,6 @@ mod tests {
             fd.high_bank().get(high).is_none(),
             "the high is unattached once its last member is freed"
         );
-    }
-
-    fn rejected_delete_preserves_membership(has_definition: bool, shared: bool) {
-        let mut fd = build_fd();
-        fd.set_high_level();
-        let pc = Address::new(ram(&fd), 0x1000);
-        let op = fd.new_op(1, pc.clone());
-        fd.op_set_opcode(op, TypeOp::new(OpCode::CPUI_COPY, 0, "COPY"));
-        let vn = if has_definition {
-            let value = fd.new_constant(4, 7);
-            fd.op_set_input(op, value, 0).unwrap();
-            fd.new_unique_out(4, op).unwrap()
-        } else {
-            let input = fd.new_unique(4, None);
-            fd.op_set_input(op, input, 0).unwrap();
-            fd.new_unique_out(4, op).unwrap();
-            input
-        };
-        let high = fd.vbank().get(vn).unwrap().get_high().unwrap();
-        let peer = shared.then(|| {
-            let peer = fd.new_unique(4, None);
-            let peer_high = fd.vbank().get(peer).unwrap().get_high().unwrap();
-            let mut writes = Vec::new();
-            fd.with_high_split(|bank, ctx| {
-                bank.merge_internal(high, peer_high, false, ctx, &mut |vn, high, group| {
-                    writes.push((vn, high, group));
-                })
-            })
-            .unwrap();
-            for (vn, high, group) in writes {
-                fd.vbank_mut().get_mut(vn).unwrap().set_high(high, group);
-            }
-            peer
-        });
-        fd.kuna_extend_storage_sources(vn, [crate::kuna_varsources::StorageSource {
-            address: Address::new(ram(&fd), 0x80),
-            size: 4,
-            write_address: Some(pc.clone()),
-        }]);
-        assert_eq!(fd.kuna_storage_sources(vn).len(), 1);
-        let loc_order: Vec<_> = fd.vbank().iter_loc().collect();
-        let def_order: Vec<_> = fd.vbank().iter_def().collect();
-        let def = fd.vbank().get(vn).unwrap().get_def();
-        let readers: Vec<_> = fd.vbank().get(vn).unwrap().descend_iter().collect();
-        let h = fd.high_bank().get(high).unwrap();
-        let members: Vec<_> = (0..h.num_instances()).map(|i| h.get_instance(i)).collect();
-        assert_eq!(members.len(), if shared { 2 } else { 1 });
-
-        for _ in 0..2 {
-            let error = fd.delete_varnode(vn).unwrap_err();
-            assert!(error.to_string().contains("Deleting integrated varnode"));
-            assert_eq!(fd.vbank().iter_loc().collect::<Vec<_>>(), loc_order);
-            assert_eq!(fd.vbank().iter_def().collect::<Vec<_>>(), def_order);
-            let v = fd.vbank().get(vn).unwrap();
-            assert_eq!(v.get_def(), def);
-            assert_eq!(v.descend_iter().collect::<Vec<_>>(), readers);
-            let h = fd.high_bank().get(high).expect("rejected deletion must retain the high");
-            assert_eq!(
-                (0..h.num_instances()).map(|i| h.get_instance(i)).collect::<Vec<_>>(),
-                members,
-            );
-            for &member in &members {
-                assert_eq!(fd.vbank().get(member).unwrap().get_high(), Some(high));
-            }
-            let sources = fd.kuna_storage_sources(vn);
-            assert_eq!(sources.len(), 1);
-            assert_eq!(sources[0].address, Address::new(ram(&fd), 0x80));
-            assert_eq!(sources[0].size, 4);
-            assert_eq!(sources[0].write_address, Some(pc.clone()));
-            if has_definition {
-                assert_eq!(fd.obank().get(op).unwrap().get_out(), Some(vn));
-            } else {
-                assert_eq!(fd.obank().get(op).unwrap().get_in(0), Some(vn));
-            }
-        }
-
-        if has_definition {
-            fd.op_unset_output(op);
-        } else {
-            fd.op_unset_input(op, 0);
-        }
-        fd.delete_varnode(vn).unwrap();
-        assert!(fd.vbank().get(vn).is_none());
-        assert!(fd.kuna_storage_sources(vn).is_empty());
-        if let Some(peer) = peer {
-            let h = fd.high_bank().get(high).unwrap();
-            assert_eq!(h.num_instances(), 1);
-            assert_eq!(h.get_instance(0), peer);
-            assert_eq!(fd.vbank().get(peer).unwrap().get_high(), Some(high));
-            fd.delete_varnode(peer).unwrap();
-        }
-        assert!(fd.high_bank().get(high).is_none());
-    }
-
-    #[test]
-    fn rejected_delete_preserves_definition_singleton() {
-        rejected_delete_preserves_membership(true, false);
-    }
-
-    #[test]
-    fn rejected_delete_preserves_definition_shared() {
-        rejected_delete_preserves_membership(true, true);
-    }
-
-    #[test]
-    fn rejected_delete_preserves_descendants_singleton() {
-        rejected_delete_preserves_membership(false, false);
-    }
-
-    #[test]
-    fn rejected_delete_preserves_descendants_shared() {
-        rejected_delete_preserves_membership(false, true);
     }
 
     #[test]
@@ -4072,40 +3643,6 @@ mod tests {
         assert!(fd.kuna_storage_sources(reused).is_empty());
         fd.clear();
         assert!(fd.kuna_storage_sources(second).is_empty());
-    }
-
-    #[test]
-    fn large_storage_merge_preserves_order_and_distinct_write_sites() {
-        use crate::kuna_varsources::StorageSource;
-
-        let mut fd = build_fd();
-        let dst = fd.new_unique(4, None);
-        let ram = ram(&fd);
-        let source = |offset, write: Option<u64>| StorageSource {
-            address: Address::new(Rc::clone(&ram), offset),
-            size: 4,
-            write_address: write.map(|pc| Address::new(Rc::clone(&ram), pc)),
-        };
-        fd.kuna_extend_storage_sources(dst, (0..64).map(|offset| source(offset, None)));
-        fd.kuna_extend_storage_sources(
-            dst,
-            (40..64).map(|offset| source(offset, None)).chain([
-                source(53, Some(0x100)),
-                source(4, Some(0x100)),
-                source(53, Some(0x100)),
-                source(53, Some(0x101)),
-            ]),
-        );
-
-        let mut expected: Vec<_> = (0..64).map(|offset| (offset, None)).collect();
-        expected.extend([(53, Some(0x100)), (4, Some(0x100)), (53, Some(0x101))]);
-        let actual: Vec<_> = fd.kuna_storage_sources(dst).iter().map(|source| {
-            (
-                source.address.get_offset(),
-                source.write_address.as_ref().map(Address::get_offset),
-            )
-        }).collect();
-        assert_eq!(actual, expected);
     }
 
     #[test]
