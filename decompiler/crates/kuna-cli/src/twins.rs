@@ -2,7 +2,7 @@
 //! address-bearing bytes are masked, without excising anything.
 //!
 //! ```text
-//!   kuna twins <binary> --define-function @bounds.txt [--min-bytes N] [--json]
+//!   kuna twins <binary> --define-function @bounds.txt [--min-bytes N] [--paired] [--json]
 //! ```
 //!
 //! # Why this exists
@@ -36,6 +36,17 @@
 //! arithmetic of the same shape, which is exactly the false positive that makes
 //! twin reporting unusable on a large image.
 //!
+//! # Pairing
+//!
+//! Identical bytes are necessary but not sufficient. Two unrelated functions of
+//! the same shape (an `int` getter, a one-field setter) also match, and outlining
+//! one of those buys nothing. `--paired` keeps only groups whose sites are each
+//! reached by a different caller function — the signature of one region inlined
+//! at several sites — and drops a group where two sites share a caller, which is
+//! the coincidence case. The caller of a site is the function holding the `E8`/
+//! `E9` that lands exactly on it, found by scanning back 64 bytes; a site with no
+//! such predecessor is reported unpaired instead of assumed.
+//!
 //! Group order and row order are both by address, so two runs over one image are
 //! byte-identical.
 
@@ -54,6 +65,7 @@ struct Args {
     decls: Vec<crate::funcdecl::FuncDecl>,
     min_bytes: usize,
     json: bool,
+    paired: bool,
 }
 
 pub fn run(argv: &[String]) -> i32 {
@@ -93,6 +105,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut decls = Vec::new();
     let mut min_bytes = DEFAULT_MIN_BYTES;
     let mut json = false;
+    let mut paired = false;
     let mut i = 0;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -102,6 +115,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--json" => {
                 json = true;
+                i += 1;
+            }
+            "--paired" => {
+                paired = true;
                 i += 1;
             }
             "--define-function" | "--functions" => {
@@ -136,6 +153,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         decls,
         min_bytes,
         json,
+        paired,
     })
 }
 
@@ -145,8 +163,59 @@ fn report(args: &Args) -> Result<String, String> {
         .map_err(|e| format!("could not parse {}: {e}", args.binary))?;
     let exec = file.executable_ranges();
     let bodies = bodies(&file, &bytes, &args.decls, &exec);
-    let groups = group(bodies, args.min_bytes);
-    Ok(render(&groups, args.json))
+    let mut groups = group(bodies, args.min_bytes);
+    if args.paired {
+        let owners = owners(&args.decls);
+        groups.retain(|g| {
+            let mut callers: Vec<Option<u64>> = g
+                .sites
+                .iter()
+                .map(|(addr, _, _)| caller(&file, &bytes, *addr, &owners))
+                .collect();
+            callers.sort_unstable();
+            if callers.iter().any(Option::is_none) {
+                return false;
+            }
+            callers.windows(2).all(|w| w[0] != w[1])
+        });
+    }
+    Ok(render(&groups, args.json, args.paired))
+}
+
+/// The declared extents, sorted, for the containing lookup.
+fn owners(decls: &[crate::funcdecl::FuncDecl]) -> Vec<(u64, u64)> {
+    let mut v: Vec<(u64, u64)> = decls
+        .iter()
+        .filter_map(|d| d.end.map(|e| (d.start, e)))
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// The function holding the branch that lands exactly on `site`, if any.
+fn caller(file: &ObjectLoadImage, bytes: &[u8], site: u64, owners: &[(u64, u64)]) -> Option<u64> {
+    let from = site.saturating_sub(64);
+    let back = slice(file, bytes, from, site)?;
+    for i in (0..back.len().saturating_sub(4)).rev() {
+        if !matches!(back[i], 0xE8 | 0xE9) {
+            continue;
+        }
+        let disp = i32::from_le_bytes(back[i + 1..i + 5].try_into().ok()?);
+        let at = from + i as u64;
+        if at.wrapping_add(5).wrapping_add_signed(i64::from(disp)) != site {
+            continue;
+        }
+        let idx = match owners.binary_search_by_key(&at, |(b, _)| *b) {
+            Ok(i) => i,
+            Err(0) => continue,
+            Err(i) => i - 1,
+        };
+        let (begin, end) = owners[idx];
+        if at >= begin && at < end {
+            return Some(begin);
+        }
+    }
+    None
 }
 
 /// One caller-declared body, already masked.
@@ -305,7 +374,7 @@ fn group(bodies: Vec<Body>, min_bytes: usize) -> Vec<Group> {
     groups
 }
 
-fn render(groups: &[Group], json: bool) -> String {
+fn render(groups: &[Group], json: bool, paired: bool) -> String {
     if json {
         let rows: Vec<Json> = groups
             .iter()
@@ -316,6 +385,7 @@ fn render(groups: &[Group], json: bool) -> String {
                         ("size".into(), Json::Number(size.to_string())),
                         ("masked_bytes".into(), Json::Number(masked.to_string())),
                         ("sites".into(), Json::Number(g.sites.len().to_string())),
+                        ("paired".into(), Json::Bool(paired)),
                     ])
                 })
             })
