@@ -44,3 +44,9 @@ disallowed_types = "deny"
 opt-level = 1
 debug-assertions = true
 overflow-checks = true
+
+[patch.crates-io]
+# See vendor/branches: the intrinsic `core::intrinsics::abort` was renamed to
+# `abort_immediate` in rust-lang/rust#163574 (2026-10-03). A nightly toolchain is
+# required by this workspace, so the pinned 0.4.6 copy must know both names.
+branches = { path = "vendor/branches" }
