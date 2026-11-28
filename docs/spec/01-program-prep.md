@@ -552,7 +552,9 @@ spells it; with the `runtime.m` shell, functions indexing raw bytes off
 `g->m` fall 166 → 42 and ~77 render named `curg`/`locks` reads — and on a
 go1.25 build the versioned layouts keep those same names at that release's
 shifted offsets (53 `curg` readers, `syscallbp` rendering where it exists).
-
+When a runtime function saves `g` across calls, the same typed store can render
+through a local initialized from `g`; the register naming does not require every
+goroutine field access to use the global directly.
 The loader's symbol
 stream — defined FUNC symbols plus the resolved import stubs of §1.3 — is
 `@VERSION`-stripped, demangled (§1.4) and **character-sanitized** before each

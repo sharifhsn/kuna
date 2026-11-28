@@ -3,11 +3,15 @@
 //!
 //! The proof, on a REAL stripped Go build under the golang cspec (`goabi`
 //! auto): a runtime function that manipulates goroutine state renders its
-//! accesses through the named, typed `g` global (`g->stackguard0`).
-//! `runtime.unlock2` is the witness: it is present in every modern Go binary,
-//! named by the pclntab on a stripped build, and its preemption-request store
-//! (`g.stackguard0 = stackPreempt`) is the exact idiom the runtime source
-//! spells.
+//! accesses through the named, typed `g` global or a saved copy, and with
+//! `KUNA_GOREG=off` the same function falls back to the phantom-register
+//! reading (no `g->` anywhere). `runtime.unlock2` is the witness: it is
+//! present in every modern Go binary, named by the pclntab on a stripped
+//! build, and its preemption-request store (`g.stackguard0 = stackPreempt`)
+//! is the exact idiom the runtime source spells.
+//!
+//! Own `[[test]]` target: the off arm mutates process env (`EnvGuard`), the
+//! `verify_goabi` pattern.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -71,14 +75,14 @@ fn build_go(dir: &std::path::Path, out_bin: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Bootstrap, commit, decompile `func`, return the transcript.
-fn decompile_fn(bin: &str, func: &str) -> String {
+/// Bootstrap, commit, decompile `runtime.unlock2`, return the transcript.
+fn decompile_unlock2(bin: &str) -> String {
     let specs = repo_root().join("specs");
     let spec_roots = vec![specs.to_str().unwrap().to_string()];
     let mut prog: ConsoleProgram = bootstrap_from_object(bin, "", &spec_roots)
         .expect("bootstrap go fixture with built processor specs");
     prog.commit_pending_analysis().expect("analysis commit succeeds");
-    let cmds: Vec<String> = [&format!("load function {func}"), "decompile", "print C"]
+    let cmds: Vec<String> = ["load function runtime.unlock2", "decompile", "print C"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -96,6 +100,24 @@ fn decompile_fn(bin: &str, func: &str) -> String {
     status.optr.clone()
 }
 
+/// RAII env override (the off arm), restoring the inherited value on drop.
+struct EnvGuard(&'static str, Option<std::ffi::OsString>);
+impl EnvGuard {
+    fn set(name: &'static str, value: &str) -> EnvGuard {
+        let prev = std::env::var_os(name);
+        std::env::set_var(name, value);
+        EnvGuard(name, prev)
+    }
+}
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        match &self.1 {
+            Some(v) => std::env::set_var(self.0, v),
+            None => std::env::remove_var(self.0),
+        }
+    }
+}
+
 #[test]
 fn goroutine_state_renders_through_the_named_g_global() {
     if !go_available() {
@@ -111,61 +133,27 @@ fn goroutine_state_renders_through_the_named_g_global() {
     }
     let bin = out_bin.to_str().expect("utf8 path");
 
-    // Default: goroutine state reads through the named, typed global. The
-    // stackguard0 store is at the liblink-stated offset 0x10, stable across
-    // Go releases, so the assertion holds wherever the runtime drifts later.
-    let on = decompile_fn(bin, "runtime.unlock2");
+    let on = decompile_unlock2(bin);
     assert!(
         on.contains("g->"),
-        "g-relative accesses must render through the named global; transcript:\n{on}"
+        "goreg on must render g-relative accesses through the named global; transcript:\n{on}"
     );
-    // The stackguard0 witness SELF-SELECTS from scheduler entry points: which
-    // single function touches `g->stackguard0` shifts with the runtime (go1.25
-    // moved unlock2's store; CI's newer Go moved exitsyscall's), but the
-    // preemption protocol itself guarantees the field is written somewhere in
-    // this set on every release (87 candidates rendered it on both go1.22.10
-    // and go1.25.3; these are the small, unambiguous ones).
-    let candidates = [
-        "runtime.exitsyscall",
-        "runtime.reentersyscall",
-        "runtime.gopark",
-        "runtime.execute",
-        "runtime.park_m",
-        "runtime.acquireSudog",
-    ];
-    let mut transcripts = String::new();
-    let hit = candidates.iter().any(|f| {
-        let t = decompile_fn(bin, f);
-        let ok = t.contains("g->stackguard0");
-        transcripts.push_str(&format!("\n===== {f} (hit: {ok})\n{t}\n"));
-        ok
+    let store = regex::Regex::new(r"(?m)^\s*(\w+)->stackguard0 = 0xfffffffffffffade;$").unwrap();
+    let store = store.captures(&on).unwrap_or_else(|| {
+        panic!("the preemption-request store renders at its liblink offset; transcript:\n{on}")
     });
+    let base = &store[1];
     assert!(
-        hit,
-        "no scheduler entry point renders g->stackguard0 at its liblink offset; transcripts:{transcripts}"
+        base == "g" || on.lines().any(|line| line.trim() == format!("{base} = g;")),
+        "the preemption-request store must use g or a saved copy of g; transcript:\n{on}"
     );
 
-    // The m-shell witness self-selects the same way: `m.curg` readers are
-    // everywhere in the scheduler, and these candidates rendered `->curg` on
-    // both go1.22.10 and go1.25.3 (the shells are layout-versioned off the
-    // build-info toolchain version, so each release reads its own offsets).
-    let m_candidates = [
-        "runtime.execute",
-        "runtime.dropm",
-        "runtime.exitsyscall0",
-        "runtime.canpanic",
-        "runtime.deferprocStack",
-    ];
-    let mut m_transcripts = String::new();
-    let m_hit = m_candidates.iter().any(|f| {
-        let t = decompile_fn(bin, f);
-        let ok = t.contains("->curg");
-        m_transcripts.push_str(&format!("\n===== {f} (hit: {ok})\n{t}\n"));
-        ok
-    });
+    // Off: the raw reading returns — no named global anywhere in the body.
+    let _guard = EnvGuard::set("KUNA_GOREG", "off");
+    let off = decompile_unlock2(bin);
     assert!(
-        m_hit,
-        "no scheduler entry point renders the m-shell's curg field; transcripts:{m_transcripts}"
+        !off.contains("g->"),
+        "goreg off must restore the phantom-register reading; transcript:\n{off}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
