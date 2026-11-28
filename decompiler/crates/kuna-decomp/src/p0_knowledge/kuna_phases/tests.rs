@@ -16,7 +16,7 @@ fn catalog_matches_implemented_options() {
     let documented: BTreeSet<_> = SETTABLE_TABLE.iter().map(|row| row.option).collect();
     assert_eq!(registered.len(), KUNA_OPTION_NAMES.len(), "duplicate option handler");
     assert_eq!(documented.len(), SETTABLE_TABLE.len(), "duplicate catalog option");
-    assert_eq!(registered, documented);
+    assert_eq!(registered, documented, "missing from catalog: {:?}; extra in catalog: {:?}", registered.difference(&documented).collect::<Vec<_>>(), documented.difference(&registered).collect::<Vec<_>>());
 }
 
 #[test]
@@ -56,13 +56,13 @@ fn surface_count_is_101() {
 }
 
 #[test]
-fn settable_count_is_247() {
-    assert_eq!(kuna_num_settables(), 247);
-    assert_eq!(SETTABLE_TABLE.len(), 247);
+fn settable_count_is_251() {
+    assert_eq!(kuna_num_settables(), 251);
+    assert_eq!(SETTABLE_TABLE.len(), 251);
 }
 
 #[test]
-fn tier_counts_are_50_core_133_transform_64_analysis() {
+fn tier_counts_are_53_core_134_transform_64_analysis() {
     let mut core = 0;
     let mut transform = 0;
     let mut analysis = 0;
@@ -74,7 +74,7 @@ fn tier_counts_are_50_core_133_transform_64_analysis() {
             other => panic!("invalid tier {other:?} on {}", s.option),
         }
     }
-    assert_eq!((core, transform, analysis), (50, 133, 64));
+    assert_eq!((core, transform, analysis), (53, 134, 64));
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn option_values_set_validates_against_values() {
 }
 
 #[test]
-fn option_values_live_value_present_for_78() {
+fn option_values_live_value_present_for_93() {
     let ov = OptionValues::default();
     // 28 options have a codegen live reader (realtypes + dedupvardecls join the
     // field-backed group; switchguardbound is field-backed via switch_guard_bound;
@@ -859,53 +859,8 @@ fn option_values_live_value_present_for_78() {
     // 156 -> 157: +1 for `segmentize` (live_field = segmentize).
     // 157 -> 158: +1 for `loadguardreads` (load_guard_reads).
     // 158 -> 157: `readonlycalls` takes `off|on|<n>` and has no live_field.
-    // 157 -> 158: +1 for `deadwaves` (pool_dead_waves).
-    // 158 -> 159: +1 for `earlyrestart` (early_restart).
-    // 159 -> 160: +1 for `pltlocal` (plt_local_calls).
-    // 160 -> 161: +1 for `haltloopguard` (halt_loop_guard).
-    // 161 -> 162: +1 for `truncptrflow` (trunc_ptr_flow).
-    // 168 -> 169: +1 for `switchrunon` (switch_run_on).
-    // 175 -> 176: +1 for `highsliceguard` (highslice_guard).
-    // 176 -> 177: +1 for `mipsunaligned` (mips_unaligned).
-    // 177 -> 178: +1 for `gottailcall` (got_tail_call).
-    // 179 -> 180: +1 for `copywaves` (pool_copy_waves).
-    // 180 -> 182: +2 for `stubtailcall` (stub_tail_call) and `gotimportproto` (got_import_proto).
-    // 182 -> 183: +1 for `aggregatefields` (aggregate_fields).
-    // 179 -> 180: +1 for `exclusivecallret` (exclusive_call_ret).
-    // 179 -> 178: `callmechanisms` takes `off|auto|on` and has no live_field.
-    // 179 -> 182: +1 for `copywaves` (pool_copy_waves), +2 for `armpltslot` and `armcondskip` (analysis_armpltslot, analysis_armcondskip).
-    // 179 -> 181: +1 for `copywaves` (pool_copy_waves), +1 for `armderef` (analysis_armderef).
-    // 178 -> 179: +1 for `ptrauthtrap` (live_field = ptrauth_trap).
-    // 179 -> 180: +1 for `authptrcall` (live_field = analysis_authptrcall).
-    // 186 -> 187: +1 for `chkstkdarwin` (chkstk_darwin).
-    // 73 -> 74: +1 for `calleereginputs` (live_field = callee_reginputs).
-    // 74 -> 75: +1 for `chkstkdarwin` (live_field = chkstk_darwin).
-    // 75 -> 76: +1 for `calleeargs` (live_field = kuna_calleeargs).
-    // 76 -> 75: `calleereginputs` became three-valued (off|on|custom), so it has
-    // no codegen live reader; its live value is read console-side via
-    // `kuna_live_value`, like `narrowargs`/`protoorder`.
-    // 75 -> 74: `armconstshift` became three-valued (off|on|all) over an enum
-    // field with no `live_field`.
-    // 75 -> 76: +1 for `wrapadd` (live_field = wrap_add).
-    // +1 for `acleintrinsics` (live_field = acle_intrinsics).
-    // +1 for `repstring` (live_field = rep_string).
-    // -1: `constselectjump` became three-valued (off|reentry|on) over an
-    // enum field with no `live_field`.
-    // +1 for `typevote` (live_field = type_vote).
-    // +1 for `gotonext` (live_field = goto_next).
-    // +1 for `postinc` (live_field = post_increment).
-    // +1 for `panicloc` (live_field = analysis_panicloc).
-    // +1 for `opaquepredicate` (live_field = opaque_predicate).
-    // +1 for `calleefilledarg` (live_field = callee_filled_arg).
-    // +1 for `cstringconst` (live_field = cstring_const).
-    // +1 for `switchextent` (live_field = switch_extent).
-    // +1 for `switchmerge` (live_field = switchmerge).
-    // +1 for `cachereturn` (live_field = cache_return).
-    // +1 for `bytestorewidth` (live_field = byte_store_width).
-    // +1 for `varargsave` (live_field = vararg_save).
-    // +1 for `boolbranch` (live_field = bool_branch_keep).
-    // -1: `boolbranch` became three-valued (fold|keep|return) with no `live_field`.
-    assert_eq!(with_live, 89);
+    // 157 -> 158: +1 for `readonlyreturns` (live_field = readonly_returns).
+    assert_eq!(with_live, 93);
 }
 
 #[test]
@@ -1119,61 +1074,9 @@ fn emit_catalog_json_static_form_brackets_and_commas() {
     // +1 for `gowalkprune`; its P1 row sits beside `gonoreturn`.
     // +1 for `loadguardreads`; its P3 row sits after `prunedssa`.
     // +1 for `mzsweep`; its P1 row sits beside `rawdiscover`.
+    // +1 for `readonlyreturns`; its P3 row sits after `loadguardreads`.
     // +1 for `fpuemu`; its P2 row sits beside `decodehalt`.
-    // +1 for `retsplitlimit`; its P8 row sits after `retsplitglobal`.
-    // +1 for `deadwaves`; its P3 row sits after `jtsharepartial`.
-    // +1 for `earlyrestart`; its P3 row sits after `deadwaves`.
-    // +1 for `pltlocal`; its P4 row sits after `passthrough`.
-    // +1 for `haltloopguard`; its P3 row sits after `earlyrestart`.
-    // +1 for `truncptrflow`; its P3 row sits after `haltloopguard`.
-    // +1 for `clonephiorder`; its P8 row sits after `rettriangle`.
-    // +1 for `switchrunon`; its P2 row sits after `switchsharedcase`.
-    // +1 for `bejoinpass`; its P4 row sits after `bejoin`.
-    // +1 for `persistcalls`; its P3 row sits after `readonlycalls`.
-    // +1 for `copywaves`; its P3 row sits after `deadwaves`.
-    // +1 for `deadcascade`; its P3 row sits after `copywaves`.
-    // +1 for `valuewitness`; its P1 row sits after `swiftcall`.
-    // +2 for `stubtailcall` (after `mappedflowboundary`) and `gotimportproto` (after `pltlocal`).
-    // +1 for `aggregatefields`; its P5 row sits after `fieldtype`.
-    // +1 for `ppcapu`; its P1 row sits after `ifuncfpret`.
-    // +1 for `exclusivecallret`; its P4 row sits after `exclusivearguse`.
-    // +1 for `copywaves`, its P3 row after `deadwaves`; +1 for `deadcascade`, its P3 row after `copywaves`;
-    // +2 for `armpltslot` and `armcondskip`, their P1 rows beside `armwalkmode`.
-    // +1 for `armderef`, its P1 row after `armwalkmode`.
-    // +1 for `unwindstarts`; its P1 row sits beside `eh_frame_full`.
-    // +1 for `objcrefconst`; its P1 row sits beside `objc`.
-    // +1 for `ptrauthtrap`; its P2 row sits beside `gowritebarrier`.
-    // +1 for `authptrcall`; its P1 row sits beside `peimportcall`.
-    // +1 for `swiftmetadata`; its P1 row sits beside `objc`.
-    // +1 for `swifttypes`, beside it.
-    // +1 for `kernelcache`; its P1 row sits beside `macho-arm64e`.
-    // +1 for `objcivars`; its P1 row sits beside `objcrefconst`.
-    // +1 for `swiftcall`, beside that.
-    // +1 for `objcsdk`; its P1 row sits beside `objcivars`.
-    // +2 for `dyldimage` and `dyldcrossrefs`; their P1 rows follow `swiftdemangle`.
-    // +1 for `gotypeglobals`; its P1 row sits beside `goabi`.
-    // +1 for `flirt`; its P1 row sits beside `fid`.
-    // +1 for `chkstkdarwin`, its P2 row after `msvcftol`.
-    // +1 for `calleeargs`; its P4 row sits after `argclobber`.
-    // +1 for `acleintrinsics`; its P9 row sits after `cortexmpriv`.
-    // +1 for `kernelcache-boot`; its P1 row sits after `kernelcache`.
-    // +1 for `blobs`; its P1 row sits after `strings`.
-    // +1 for `repstring`; its P3 row sits after `strlenscan`.
-    // +1 for `opaquepredicate`; its P3 row sits after `globalarrayanchor`.
-    // +1 for `calltable`; its P1 row sits after `tailcallentry`.
-    // +1 for `stubbinds`; its P1 row sits after `calltable`.
-    // +1 for `thunknames`; its P1 row sits after `stubbinds`.
-    // +1 for `cstringconst`; its P9 row sits after `globalref`.
-    // +1 for `switchextent`; its P2 row sits after `switchmodbound`.
-    // +1 for `switchmerge`; its P8 row sits after `gotonext`.
-    // +1 for `cachereturn`; its P4 row sits after `mixedtailret`.
-    // +1 for `swiftobjcthunk`; its P1 row sits after `swiftcall`.
-    // +1 each for `swifthelpers` and `valuewitness`.
-    // +1 for `bytestorewidth`; its P3 row sits after `globalarrayanchor`.
-    // +1 for `boolbranch`; its P3 row sits after `bytestorewidth`.
-    // +1 for `goboundscheck`; its P7 row sits after `gobounds`.
-    assert_eq!(json.matches("},\n").count(), 246);
-    // +1 for `calleefilledarg`; its P4 row sits after `stackaddrargtrial`.
+    assert_eq!(json.matches("},\n").count(), 250);
 }
 
 #[test]

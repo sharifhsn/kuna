@@ -759,7 +759,6 @@ pub struct Architecture {
     pub rust_string_writer_methods: std::collections::BTreeMap<u64, crate::kuna_rustfmtwrite::WriterMethod>,
     pub rust_fmt_write_relro: Option<(u64, u64)>,
     pub rust_io_writer_profiles: std::collections::BTreeMap<u64, crate::kuna_rustfmtio::WriterProfile>,
-    pub rust_fmt_constructors: std::collections::BTreeMap<u64, crate::kuna_rustfmtio::ImageSpan>,
     /// (kuna) The per-run `option sourcelang` override (`None` = auto).  Kept
     /// apart from the fact so `option sourcelang auto` restores the detected
     /// verdict and the catalog `current` reports the option, not the image.
@@ -922,10 +921,53 @@ pub struct Architecture {
     /// (kuna) Give a call no guard over read-only memory once a pass would build
     /// this many such guards, `None` to keep them all (option `readonlycalls`).
     pub readonly_calls: Option<u64>,
+    /// (kuna) Apply compiler-spec prototype entry/return p-code (option
+    /// `callmechanisms`).  See [`crate::kuna_callmechanisms`].
+    pub call_mechanism_effects: bool,
+
+    /// (kuna) Narrow a call's `killedbycall` set to the registers a bounded
+    /// decode of the callee's own body proves it writes (option
+    /// `calleepreserves`).  See [`crate::p4_calls::kuna_calleepreserves`].
+    pub callee_preserves: bool,
+
+    /// (kuna) At a CALL SITE, let an UNREFERENCED argument register whose next
+    /// slot is on the stack end the argument list, instead of being filled in on
+    /// the way to a stack trial (option `stackarggap`).  See
+    /// [`crate::p4_calls::kuna_stackarggap`].
+    pub stack_arg_gap: bool,
+
+    /// Bounded native local storage and declared pointer views.
+    pub local_stack_views: bool,
+
+    /// Opt-in Go implicit bounds-guard recovery.
+    pub strip_go_bounds_check: bool,
+    pub rust_fmt_constructors: std::collections::BTreeMap<u64, crate::kuna_rustfmtio::ImageSpan>,
     /// (kuna) Guard a persistent global only at the calls next to its accesses
     /// once a pass would build this many guards, `None` to keep them all
     /// (option `persistcalls`).
     pub persist_calls: Option<u64>,
+    /// (kuna) Place heritage markers only where the range is live (option `prunedssa`).
+    pub pruned_ssa: bool,
+    /// (kuna) Read LOAD guards at renaming instead of through COPY ops (option `loadguardreads`).
+    pub load_guard_reads: bool,
+    /// (kuna) Give read-only memory nothing writes no RETURN guard (option `readonlyreturns`).
+    pub readonly_returns: bool,
+    /// (kuna) Let the callee's decoded body answer for the call's RETURN
+    /// register too (option `calleeretpreserves`).  See
+    /// [`crate::p4_calls::kuna_calleeretpreserves`].
+    pub callee_ret_preserves: bool,
+    /// (kuna) Accept a callee that clobbers only scratch registers as
+    /// `calleepreserves` evidence (option `calleescratchbody`).  See
+    /// [`crate::p4_calls::kuna_calleescratchbody`].
+    pub callee_scratch_body: bool,
+    /// (kuna) Anchor an op inserted after a call's guard INDIRECT to the call
+    /// itself, as upstream `opInsertAfter` does (option `indirectanchor`).  See
+    /// [`crate::p3_dataflow::kuna_indirectanchor`].
+    pub indirect_anchor: bool,
+    /// (kuna) In the function's OWN input recovery, do not let a run of unused
+    /// argument REGISTERS veto a later register the body reads before writing
+    /// (option `inputparamgap`).  See [`crate::p4_calls::kuna_inputparamgap`].
+    pub input_param_gap: bool,
     /// (kuna) Declare a register parameter whose consumed bits fit a narrower
     /// low part at that width (option `narrowargs`).  See
     /// [`crate::p4_calls::kuna_narrowargs`].
@@ -1249,8 +1291,6 @@ pub struct Architecture {
     pub strip_security_check: bool,
     /// Fold Go compiler bounds/division panic arms (option gobounds).
     pub go_bounds: bool,
-    /// (declearn) Rewrite an implicit Go bounds guard to its checked access.
-    pub strip_go_bounds_check: bool,
     /// Which verified Rust formatting calls render as macros (option rustfmt).
     pub rust_fmt: crate::kuna_rustfmt::RustFmtMode,
     /// (kuna) Flip negated-guard if/else branches for linearity: when an
@@ -2592,7 +2632,6 @@ impl Architecture {
             rust_string_writer_methods: std::collections::BTreeMap::new(),
             rust_fmt_write_relro: None,
             rust_io_writer_profiles: std::collections::BTreeMap::new(),
-            rust_fmt_constructors: std::collections::BTreeMap::new(),
             source_lang_detected: Default::default(), // (kuna) a load-time fact; set by the console's `load file`
             go_chanrecv2: None,
             go_chanrecv_status_sites: Default::default(),
@@ -2635,6 +2674,13 @@ impl Architecture {
             cache_return: true, // (kuna) option cachereturn; reset_defaults sets the shipped default
             readonly_calls: Some(crate::p3_dataflow::heritage::READONLY_CROSS_PRODUCT),
             persist_calls: Some(crate::p3_dataflow::heritage::PERSIST_CROSS_PRODUCT),
+            pruned_ssa: true,
+            load_guard_reads: true,
+            readonly_returns: false,
+            callee_ret_preserves: true,
+            callee_scratch_body: true,
+            indirect_anchor: true,
+            input_param_gap: true,
             narrow_args: true,
             narrow_args_callers: true,
             narrow_locals: true,
@@ -2687,7 +2733,6 @@ impl Architecture {
             strip_stack_guard: false,
             strip_msvc_stack_guard: true, // (kuna) option msvcstackguard; shape-gated on the MSVC /GS cookie
             go_bounds: true,
-            strip_go_bounds_check: false,
             rust_fmt: crate::kuna_rustfmt::RustFmtMode::On,
             strip_security_check: false,
             branch_flip: false,
@@ -2885,7 +2930,13 @@ impl Architecture {
             // the standalone path, a query-backed `GhidraTranslate` on the
             // ghidra-mode path (already boxed by the caller).
             translate,
-        };
+                    call_mechanism_effects: false,
+            callee_preserves: true,
+            stack_arg_gap: true,
+            strip_go_bounds_check: false,
+            rust_fmt_constructors: Default::default(),
+            local_stack_views: false,
+};
         // C++ ctor calls resetDefaultsInternal(); then sets min_funcsymbol_size=1
         // etc. (those one-offs are folded into resetDefaultsInternal's siblings
         // in the ctor; we set the ctor-only members and then run the reset).
@@ -2985,6 +3036,15 @@ impl Architecture {
         self.call_mechanism_mode = crate::kuna_callmechanisms::CallMechanismMode::Auto; // (kuna) option callmechanisms default `auto`: the PPC64 cspecs' uponreturn stores r2Save at 0x28(r1), the TOC save slot only under ELFv1, so on an image whose ELFv1 function descriptors the loader validated (a linked image's or an object's .opd) a return payload is installed only at a call whose next instruction reloads the slot it stores. Gated on that loader fact, which the XML bootstrap never sets, so it is structurally inert on the datatest corpus (0/675); `on` installs them on any image, `off` on none
         self.readonly_calls = Some(crate::p3_dataflow::heritage::READONLY_CROSS_PRODUCT);
         self.persist_calls = Some(crate::p3_dataflow::heritage::PERSIST_CROSS_PRODUCT);
+        self.pruned_ssa = true;
+        self.load_guard_reads = true;
+        self.readonly_returns = false; // (kuna) GH-1034 default-off: some huge functions print stores into read-only globals without the return COPYs
+        self.callee_preserves = true; // (kuna) DIV-124 default-on: a fully decoded, call-free callee's own writes narrow the cspec killedbycall set, so a value that crosses a get-PC thunk survives (0/675 ablation)
+        self.callee_ret_preserves = true; // (kuna) DIV-PENDING default-on: a fully decoded callee body that never writes the call's return register also answers for that register, so an MSVC /GS `main` returns the zero it set instead of the cookie check's invented result (0/675 ablation)
+        self.callee_scratch_body = true; // (kuna) DIV-149 default-on: a decoded callee that clobbers only SCRATCH registers still counts as a body for calleepreserves, so the value a caller sets before MSVC's out-of-line stack probe survives it (0/675 ablation)
+        self.indirect_anchor = true; // (kuna) DIV-PENDING default-on: an op inserted after a call's guard INDIRECT anchors to the CALL as upstream opInsertAfter does, instead of landing inside the guard run where it hides the return-value trial (0/675 ablation)
+        self.stack_arg_gap = true; // (kuna) DIV-140 default-on: at a call site an argument register the caller never wrote ends the argument list when the next slot is on the stack, so a body-less import stops acquiring the caller's own untouched parameter plus a stack leftover as arguments (0/675 ablation)
+        self.input_param_gap = true; // (kuna) DIV-114 default-on: an unused argument-register run in the function's OWN input recovery no longer vetoes a later live-in register, so a pointer-table-only callback recovers its full signature instead of reading undefined locals. Byte-identical (0/675) on the datatest corpus; restore upstream's forceInactiveChain veto with `option inputparamgap off`
         self.narrow_args_callers = true; // (kuna) option narrowargs default `callers`: also narrow a 32-bit ARM parameter every caller of a closed function passes narrow, one of them extending it itself
         self.narrow_args = true; // (kuna) option narrowargs default-on: a register parameter whose uses read only its low 1, 2 or 4 bytes is declared that wide, and a callee's stated narrow parameter caps how much of the argument its callers consume (0/675 datatests)
         self.narrow_signed = false; // (kuna) option regsigned default-off: rebuilding a sign-extended register-local web at its low 1, 2 or 4 bytes moves decbench type_match by +0 to +4 perfect functions and adds casts elsewhere
@@ -3831,6 +3891,14 @@ impl Architecture {
         // same per-callee models its callers' flow does.
         ctx.kuna_custom_reg_callers = Rc::clone(&self.kuna_custom_reg_callers);
         ctx.kuna_custom_reg_models = Rc::clone(&self.kuna_custom_reg_models);
+        ctx.pruned_ssa = self.pruned_ssa;
+        ctx.load_guard_reads = self.load_guard_reads;
+        ctx.readonly_returns = self.readonly_returns;
+        ctx.callee_preserves = self.callee_preserves; // calleepreserves
+        ctx.callee_ret_preserves = self.callee_ret_preserves; // calleeretpreserves
+        ctx.callee_scratch_body = self.callee_scratch_body; // calleescratchbody
+        ctx.indirect_anchor = self.indirect_anchor; // indirectanchor
+        ctx.input_param_gap = self.input_param_gap; // inputparamgap
         ctx.narrow_args = self.narrow_args; // narrowargs
         ctx.narrow_locals = self.narrow_locals; // regnarrow
         ctx.narrow_ret = self.narrow_ret; // narrowret
@@ -3926,7 +3994,6 @@ impl Architecture {
         ctx.strip_msvc_stack_guard = self.strip_msvc_stack_guard; // msvcstackguard
         ctx.go_bounds = self.go_bounds;
         ctx.go_keep_divide_checks = self.archid.starts_with("AARCH64:");
-        ctx.strip_go_bounds_check = self.strip_go_bounds_check;
         ctx.strip_security_check = self.strip_security_check; // securitycheck
         ctx.branch_flip = self.branch_flip; // branchflip (negated-guard branch flipping)
         // (kuna) carry the whiledo->for reroll gate (C++ `glb->analyze_for_loops`)

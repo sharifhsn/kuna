@@ -1050,6 +1050,14 @@ pub struct ArchContext {
     /// (kuna) `readonlycalls`, read by `Heritage::guard_calls`: the guard count
     /// at which a pass leaves read-only ranges unguarded, `None` when off.
     pub readonly_calls: Option<u64>,
+    /// (kuna) narrow a call's `killedbycall` set to the registers a bounded
+    /// decode of the callee's own body proves it writes (`calleepreserves`).
+    /// Read by `Heritage::guard_calls` through
+    /// [`crate::p4_calls::kuna_calleepreserves::callee_preserves_range`].
+    pub callee_preserves: bool,
+    pub rust_fmt_constructors: std::collections::BTreeMap<u64, crate::kuna_rustfmtio::ImageSpan>,
+    /// Opt-in Go implicit bounds-guard recovery.
+    pub strip_go_bounds_check: bool,
     /// (kuna) `persistcalls`, read by `Heritage::guard_calls`: the guard count at
     /// which a pass guards a persistent global only next to its accesses, `None`
     /// when off.
@@ -1060,6 +1068,33 @@ pub struct ArchContext {
     /// architecture per function; empty unless the whole-image rule decided one.
     pub kuna_custom_reg_callers: Rc<std::collections::HashMap<u64, u16>>,
     pub kuna_custom_reg_models: Rc<std::collections::HashMap<u16, Rc<crate::fspec::ProtoModel>>>,
+    /// (kuna) `prunedssa`, read by `Heritage::guard_calls` and `Heritage::place_multiequals`.
+    pub pruned_ssa: bool,
+    /// (kuna) `loadguardreads`, read by `Heritage::guard_loads` and `Heritage::guard_global_loads`.
+    pub load_guard_reads: bool,
+    /// (kuna) `readonlyreturns`, read by `Heritage::guard_returns`.
+    pub readonly_returns: bool,
+    /// (kuna) let the callee's decoded body answer for the call's RETURN
+    /// register too (`calleeretpreserves`).  Read by `Heritage::guard_calls`
+    /// through
+    /// [`crate::p4_calls::kuna_calleeretpreserves::callee_preserves_return_storage`].
+    pub callee_ret_preserves: bool,
+    /// (kuna) accept a callee that clobbers only scratch registers as
+    /// `calleepreserves` evidence (`calleescratchbody`).  Read by
+    /// [`crate::p4_calls::kuna_calleescratchbody::scratch_body_is_a_body`].
+    pub callee_scratch_body: bool,
+    /// (kuna) anchor an op inserted after a call's guard INDIRECT to the call
+    /// itself (`indirectanchor`).  Read by `Funcdata::op_insert_after` through
+    /// [`crate::p3_dataflow::kuna_indirectanchor::anchor_of`].
+    pub indirect_anchor: bool,
+    /// (kuna) in the function's OWN input recovery, tolerate a run of unused
+    /// argument REGISTERS before a live-in register (`inputparamgap`).  Read by
+    /// `ActionInputPrototype`, which stamps it onto the
+    /// [`ParamActive`](crate::fspec::ParamActive) that
+    /// [`ParamListStandard::fillin_map`](crate::fspec::ParamListStandard) then
+    /// consults through
+    /// [`crate::kuna_inputparamgap::trial_is_protected`].
+    pub input_param_gap: bool,
     /// (kuna) narrow a register parameter to the low part its uses consume
     /// (`narrowargs`). Read by [`crate::kuna_narrowargs`].
     pub narrow_args: bool,
@@ -1385,8 +1420,6 @@ pub struct ArchContext {
     pub go_bounds: bool,
     /// AArch64 integer division returns zero for a zero divisor.
     pub go_keep_divide_checks: bool,
-    /// (declearn) Rewrite an implicit Go bounds guard to its checked access.
-    pub strip_go_bounds_check: bool,
     /// (kuna) flip negated-guard if/else branches for linearity (option
     /// `branchflip`, opt-in default-off).  Read by
     /// [`ActionBranchFlip`](crate::blockaction::ActionBranchFlip).
@@ -1782,6 +1815,13 @@ impl ArchContext {
             persist_calls: Some(crate::p3_dataflow::heritage::PERSIST_CROSS_PRODUCT),
             kuna_custom_reg_callers: Rc::default(),
             kuna_custom_reg_models: Rc::default(),
+            pruned_ssa: true,
+            load_guard_reads: true,
+            readonly_returns: false,
+            callee_ret_preserves: true,
+            callee_scratch_body: true,  // calleescratchbody (DIV-149 default-on)
+            indirect_anchor: true,      // indirectanchor (default-on)
+            input_param_gap: true,
             narrow_args: true,
             narrow_locals: true,
             narrow_ret: true,
@@ -1857,7 +1897,6 @@ impl ArchContext {
             strip_msvc_stack_guard: true, // msvcstackguard (the live gate rides build_arch_handle)
             go_bounds: true,
             go_keep_divide_checks: false,
-            strip_go_bounds_check: false,
             strip_security_check: false, // securitycheck (fixture default-off; the live gate rides build_arch_handle)
             branch_flip: false,          // branchflip (opt-in default-off)
             // C++ Architecture default: analyze_for_loops = true (architecture.cc).
@@ -1919,7 +1958,10 @@ impl ArchContext {
             nullable_literal_values: Rc::default(),
             // No tracked registers until build_arch_handle snapshots the context DB.
             tracked_sets: kuna_base::partmap::PartMap::default(),
-        }
+                    callee_preserves: true,
+            strip_go_bounds_check: false,
+            rust_fmt_constructors: Default::default(),
+}
     }
 
     /// (kuna, Phase 3) The active fallback naming vocabulary (see

@@ -530,6 +530,8 @@ Three tiers:
 | kuna writes do-while where the source and ida write while or for | [`looptest`](#looptest----binary--proven--assume-default-proven) |
 | Go slice access guarded by a branch to runtime.panicBounds or runtime.panicIndex | [`goboundscheck`](#goboundscheck----on--off-default-off-destructive-opt-in) |
 | implicit bounds guards inflate recovered CFGs | [`goboundscheck`](#goboundscheck----on--off-default-off-destructive-opt-in) |
+| a reused local frame slot loses an observable native store | [`localstackviews`](#localstackviews----on--off-default-on) |
+| a saved pointer names an unrelated object after stack storage reuse | [`localstackviews`](#localstackviews----on--off-default-on) |
 | a DOS program's globals print as *(short *)0x308e near-pointer dereferences instead of named globals | [`mzdgroup`](#mzdgroup----on--off-default-on) |
 | every function of an MS-DOS executable declares an unsigned short local commented // ds | [`mzdgroup`](#mzdgroup----on--off-default-on) |
 | the same DOS global gets no shared name across functions | [`mzdgroup`](#mzdgroup----on--off-default-on) |
@@ -981,6 +983,15 @@ Three tiers:
 | many case labels that only goto the code default: runs | [`switchmerge`](#switchmerge----on--off-default-on) |
 | one source switch printed as several nested switches | [`switchmerge`](#switchmerge----on--off-default-on) |
 | case N: goto label_X; next to default: label_X: | [`switchmerge`](#switchmerge----on--off-default-on) |
+| a huge function with many returns exhausts memory after its return blocks are split | [`readonlyreturns`](#readonlyreturns----on--off-default-off) |
+| millions of COPY ops of a global into itself fill a large function's IR | [`readonlyreturns`](#readonlyreturns----on--off-default-off) |
+| a function that reads many constant globals and has many returns takes gigabytes to decompile | [`readonlyreturns`](#readonlyreturns----on--off-default-off) |
+| a huge function exhausts memory during heritage | [`prunedssa`](#prunedssa----on--off-default-on) |
+| heritage builds millions of INDIRECTs and MULTIEQUALs that dead-code removal deletes | [`prunedssa`](#prunedssa----on--off-default-on) |
+| a mid-sized function with thousands of calls and string-instruction loops takes gigabytes to decompile | [`prunedssa`](#prunedssa----on--off-default-on) |
+| a huge function exhausts memory in the heritage pass that first heritages its stack | [`loadguardreads`](#loadguardreads----on--off-default-on) |
+| millions of COPY ops are built and destroyed in one heritage pass | [`loadguardreads`](#loadguardreads----on--off-default-on) |
+| a function with many indexed stack array reads and many address-taken locals takes gigabytes to decompile | [`loadguardreads`](#loadguardreads----on--off-default-on) |
 
 ## Toggleable transforms
 
@@ -2050,6 +2061,14 @@ The control surface: each of these can make output worse on the wrong source sha
 - **Where / provenance:** P7/edge-virtualization · kuna · opt-in-tool · declearn-go-bounds
 - **Example:** `option goboundscheck on`
 
+### `localstackviews` -- on | off, default `on`
+
+- **Symptoms:** a reused local frame slot loses an observable native store; a saved pointer names an unrelated object after stack storage reuse.
+- **What it does:** Preserve bounded native local writes and typed publications before mapping shared object views.
+- **When to flip:** Default-on for a proved fixed local footprint published to a locked pointer receiver, or used through distinct complete equal-size aggregate pointer contracts. Preserves native writes and saved-pointer identity with shared backing. Explicit stackviews on takes precedence and uses the broader policy alone. Turn off to inspect the previous policy; formals, unknown or crossing effects, locked layouts and unsupported nominal names retain their prior mapping.
+- **Where / provenance:** P6/alias-facets · kuna · correctness-fix · #810
+- **Example:** `option localstackviews off`
+
 ## Analysis & loader passes
 
 Program-prep enablement: what is discovered, decoded, and named before any function is decompiled.
@@ -2969,6 +2988,30 @@ Part of the decompiler; not the control surface. Flip only to reproduce upstream
 - **When to flip:** On by default: 0/675 datatest assertions move. Flip off to print each jump table as its own switch and every hole as a `case` label, for example to read the table layout the compiler emitted.
 - **Where / provenance:** P8/goto-quality · kuna · presentation-default · kuna-switchmerge
 - **Example:** `option switchmerge off`
+
+### `readonlyreturns` -- on | off, default `off`
+
+- **Symptoms:** a huge function with many returns exhausts memory after its return blocks are split; millions of COPY ops of a global into itself fill a large function's IR; a function that reads many constant globals and has many returns takes gigabytes to decompile.
+- **What it does:** On a heritage pass where readonlycalls leaves read-only memory unguarded at calls, put no RETURN guard COPY in front of the function's RETURN ops for a read-only range the function never writes. Upstream builds one `glob = glob` COPY per persistent range per RETURN; its addrforced output keeps the global's last write, or the INDIRECT a call left on it, alive through dead-code removal. A read-only range with no write and no call guard reaches every return with its entry value, so its COPY keeps nothing alive and never prints, but the copies cost the pass's read-only ranges times the function's RETURN ops, survive into the final IR, and are cloned again with every return block ActionReturnSplit duplicates. A range any write in the pass reaches keeps its guards, as does every range on a pass that keeps its read-only call guards and every range under indexaliasguard full, whose STORE guards come after the return guards. With readonlycalls off this option has no effect. It is off by default because the COPYs also shape variable merging: their input keeps the global's entry value live to every RETURN and their output is a write of the global at each one. Merge refuses to join a value that is not a copy of the entry value into such a global, which restores the first effect, but not the second: on some huge functions (serde-hkx's hkxc.exe 0x1400d4c60, 0x14038afb0, 0x1402bec30, 0x140766a50) a byte view of the global joins a register's lane phi and the C prints stores into read-only memory.
+- **When to flip:** Off by default. Flip on for a function that reads thousands of constant globals and has hundreds of returns (it builds read-only ranges times RETURN ops COPYs, and splitting its return blocks clones them), to cut its memory and time; check the C for stores into read-only globals.
+- **Where / provenance:** P3/heritage-guard · kuna · performance · gh-1034
+- **Example:** `option readonlyreturns on`
+
+### `prunedssa` -- on | off, default `on`
+
+- **Symptoms:** a huge function exhausts memory during heritage; heritage builds millions of INDIRECTs and MULTIEQUALs that dead-code removal deletes; a mid-sized function with thousands of calls and string-instruction loops takes gigabytes to decompile.
+- **What it does:** Build pruned SSA for ranges that are neither persistent nor address-tied: place a stack range's call INDIRECT only where a read of the range can follow the call, and a stack or unique-space MULTIEQUAL only at a join where the range is live. Liveness is a backward walk over the CFG from the range's reads, stopped by its full writes; calls and other INDIRECTs pass it through. The reads the guard pass adds itself count: input trials and overlapping outputs at their call, function output trials at every return. Pruning happens only on a pass whose dead-code removal may already delete those markers, and marks the space as having lost dead code, so a later read of the range restarts the function exactly as a dead-code removal would. Every marker it skips is one ActionDeadCode deletes right after the pass, so the IR after dead-code removal is the same up to op and varnode numbering, without the cross product of stack slots or reused unique temporaries times calls and joins that minimal SSA builds first. Register ranges keep every join, because the prototype passes read them before dead-code removal, and address-tied ranges keep every marker, because their guards survive dead-code removal once a direct write reaches them.
+- **When to flip:** On by default. Flip off to build minimal SSA, which places every guard and join and leaves their removal to ActionDeadCode, for example when comparing heritage's intermediate IR with upstream.
+- **Where / provenance:** P3/ssa-construction · kuna · performance · gh-1034
+- **Example:** `option prunedssa off`
+
+### `loadguardreads` -- on | off, default `on`
+
+- **Symptoms:** a huge function exhausts memory in the heritage pass that first heritages its stack; millions of COPY ops are built and destroyed in one heritage pass; a function with many indexed stack array reads and many address-taken locals takes gigabytes to decompile.
+- **What it does:** Guard an indexed LOAD by reading each address-tied range it may alias while renaming, instead of building a COPY of the range in front of the LOAD. Upstream places one address-forced COPY per guarded range per LOAD, renames them, walks back from them to mark the writes that reach them address forced, and propagates every one away before the pass ends, so the COPYs never outlive the pass. A new guard covers the whole stack until value-set analysis bounds it after renaming, so the pass that first meets a function's indexed stack LOADs builds a COPY and two Varnodes for every LOAD times every address-tied stack range. Here the pass records the pairs, renaming reads the top of each range's stack at the LOAD exactly as it reads a COPY's input, and each distinct Varnode a guard read reaches gets one address-forced COPY in front of the first LOAD that reached it. The rest of the pass reads those as it reads upstream's COPYs, the walk back from them marks the same writes, and they are propagated away the same way; a read upstream links to a guard COPY's output still reads that pair's COPY, built in front of its LOAD when renaming first meets such a read, and those COPYs are propagated in upstream's order. So the IR after the pass is the same, readers in the same order, without the cross product. The global arm of `indexaliasguard` is read the same way.
+- **When to flip:** On by default. Flip off to build upstream's LOAD guard COPYs, for example to compare heritage's intermediate IR with upstream.
+- **Where / provenance:** P3/load-guard · kuna · performance · gh-1034
+- **Example:** `option loadguardreads off`
 
 ## Programmatic use
 

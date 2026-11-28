@@ -15,6 +15,7 @@ pub(crate) mod kuna_prunedssa;
 mod kuna_bytestorewidth;
 pub mod kuna_boolbranch;
 pub(crate) mod kuna_renamereads;
+pub(crate) mod kuna_readonlyreturns;
 pub mod subflow;
 mod kuna_constantbytes;
 pub mod condexe;
