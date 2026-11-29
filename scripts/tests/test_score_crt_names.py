@@ -32,6 +32,17 @@ class CrtNameScoreTest(unittest.TestCase):
         self.assertEqual(data["negative_false_positive_rate"], 1 / 2)
         self.assertEqual(data["library_name_miss_rate"], 2 / 3)
 
+    def test_all_negative_aliases_count_as_one_known_negative(self):
+        result = self.run_score("a,16,4,,spurious,true\nb,16,4,,spurious,true\n"
+                                "lib,20,4,crt,lib,false\nuser,24,4,,,true\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["negative_starts"], 2)
+        self.assertEqual(data["named_negatives"], 1)
+        self.assertEqual(data["predictions_on_ties"], 1)
+        self.assertEqual(data["negative_false_positive_rate"], 0.5)
+        self.assertEqual(data["name_precision"], 0.5)
+
     def test_abstention_and_unknown_denominators(self):
         result = self.run_score("ours,16,4,,,true\n")
         self.assertEqual(result.returncode, 0, result.stderr)

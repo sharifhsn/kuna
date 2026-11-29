@@ -32,9 +32,15 @@ def score(source):
             raise ValueError(f"line {reader.line_num}: conflicting predictions for one RVA")
         labels.add((symbol, library, negative == "true"))
     correct = missed = wrong = negatives = false_names = ambiguous = tie_calls = positives = 0
+    predictions = 0
     startup_starts = 0
     unresolved_startup = []
     for address, (labels, prediction) in starts.items():
+        predictions += bool(prediction)
+        negative_only = all(label[2] for label in labels)
+        if negative_only:
+            negatives += 1
+            false_names += bool(prediction)
         startup_names = sorted({name for name, _, negative in labels
                                 if not negative and name.startswith("__scrt_")})
         if startup_names:
@@ -46,19 +52,16 @@ def score(source):
             ambiguous += 1
             tie_calls += bool(prediction)
             continue
-        name, _, negative = next(iter(labels))
-        if negative:
-            negatives += 1
-            false_names += bool(prediction)
+        if negative_only:
+            continue
+        name, _, _ = next(iter(labels))
+        positives += 1
+        if prediction == name:
+            correct += 1
+        elif prediction:
+            wrong += 1
         else:
-            positives += 1
-            if prediction == name:
-                correct += 1
-            elif prediction:
-                wrong += 1
-            else:
-                missed += 1
-    predictions = correct + wrong + false_names + tie_calls
+            missed += 1
     return dict(startup_starts=startup_starts,
                 unresolved_startup=sorted(unresolved_startup, key=lambda row: row["rva"]),
                 starts=len(starts), library_starts=positives, negative_starts=negatives,

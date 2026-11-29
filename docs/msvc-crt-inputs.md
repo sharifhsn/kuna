@@ -80,8 +80,9 @@ Use decimal or 0x-prefixed RVAs and sizes, an empty field or `null` for an
 abstention, and `true` for a known nonlibrary function. Copy the same prediction
 to every alias at an RVA. Each distinct start contributes once. Multiple names
 or owners at one start require abstention. Naming a tie counts against precision.
-The negative false-positive rate is the fraction of unambiguous negative
-starts that received a name. The library name
+The negative false-positive rate is the fraction of exclusively nonlibrary starts
+that received a name. Multiple nonlibrary aliases still supply a known negative;
+starts with both CRT and nonlibrary labels are excluded from this rate. The library name
 miss rate counts incorrect and absent names among unambiguous library starts.
 A zero denominator produces JSON null. Results describe only the supplied rows.
 
