@@ -3979,6 +3979,7 @@ kuna imports ./game.exe --callers                    # plus how many sites call 
 kuna imports ./game.exe --undocumented               # only the imports nobody can name from docs
 kuna imports ./game.exe --class sdk,crt --json
 kuna imports ./game.exe --module d3d12 --limit 20
+kuna imports ./game.exe --demangle                   # MSVC C++ imports with a readable name
 ```
 
 The outside world an image reaches for, in one table. For a shipping Windows
@@ -4004,6 +4005,10 @@ thunk's data) is not counted, so a `0` means "no direct caller", not "unused".
 The counts exist to order the work — the import with 400 callers blocks 400
 bodies — and the first four sites are printed so the tallest can be opened
 directly.
+
+`--demangle` adds the `demangled` column for C++ imports (`std::basic_ios::basic_ios`);
+the raw mangled name stays, because that is what the image holds and what a
+`--to` query takes.
 
 `--json` is `{imports, modules, documented, undocumented, callers, rows}` with
 `module`, `symbol`, `slot`, `class` and, under `--callers`, `callers` per row.

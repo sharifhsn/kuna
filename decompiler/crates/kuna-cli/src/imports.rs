@@ -48,6 +48,7 @@ struct Args {
     modules: Vec<String>,
     class: Option<String>,
     undocumented: bool,
+    demangle: bool,
     limit: Option<usize>,
 }
 
@@ -75,7 +76,8 @@ fn usage() {
          \n\
          One row per import: module, symbol, IAT slot RVA, class and, with\n\
          --callers, how many sites call it and the first few. `--undocumented` is\n\
-         the unknown class. Rows are by module then symbol.\n\
+         the unknown class; --demangle adds the readable MSVC name for C++ imports.
+         Rows are by module then symbol.\n\
          --json is {{imports, modules, documented, undocumented, callers, rows}}."
     );
 }
@@ -87,6 +89,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut modules = Vec::new();
     let mut class = None;
     let mut undocumented = false;
+    let mut demangle = false;
     let mut limit = None;
     let mut i = 0;
     while i < argv.len() {
@@ -105,6 +108,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--undocumented" => {
                 undocumented = true;
+                i += 1;
+            }
+            "--demangle" => {
+                demangle = true;
                 i += 1;
             }
             "--module" => {
@@ -146,6 +153,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         modules,
         class,
         undocumented,
+        demangle,
         limit,
     })
 }
@@ -219,6 +227,7 @@ fn classify(module: &str) -> &'static str {
 struct Row {
     module: String,
     symbol: String,
+    demangled: Option<String>,
     slot: u32,
     class: &'static str,
     callers: Vec<u32>,
@@ -239,6 +248,7 @@ fn report(args: &Args) -> Result<(String, i32), String> {
                     symbol.to_string()
                 },
                 slot,
+                demangled: None,
                 class: classify(module),
                 callers: Vec::new(),
             }
@@ -262,6 +272,12 @@ fn report(args: &Args) -> Result<(String, i32), String> {
             }
         })
         .collect();
+
+    if args.demangle {
+        for r in &mut rows {
+            r.demangled = kuna_analysis::analyzers::demangle::demangle_name(&r.symbol);
+        }
+    }
 
     if args.callers {
         let slots: BTreeMap<u32, usize> =
@@ -300,6 +316,9 @@ fn report(args: &Args) -> Result<(String, i32), String> {
                     ("slot".to_string(), Json::Number(r.slot.to_string())),
                     ("class".to_string(), Json::Str(r.class.to_string())),
                 ];
+                if let Some(d) = &r.demangled {
+                    fields.push(("demangled".to_string(), Json::Str(d.clone())));
+                }
                 if args.callers {
                     fields.push((
                         "callers".to_string(),
@@ -333,6 +352,9 @@ fn report(args: &Args) -> Result<(String, i32), String> {
 
     let mut text = String::new();
     text.push_str("# module\tsymbol\tslot\tclass");
+    if args.demangle {
+        text.push_str("\tdemangled");
+    }
     if args.callers {
         text.push_str("\tcallers");
     }
@@ -342,6 +364,9 @@ fn report(args: &Args) -> Result<(String, i32), String> {
             "{}\t{}\t{:#x}\t{}",
             r.module, r.symbol, r.slot, r.class
         ));
+        if args.demangle {
+            text.push_str(&format!("\t{}", r.demangled.as_deref().unwrap_or("-")));
+        }
         if args.callers {
             text.push_str(&format!("\t{}", r.callers.len()));
             for site in r.callers.iter().take(4) {

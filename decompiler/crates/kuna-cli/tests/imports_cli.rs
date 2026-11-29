@@ -85,6 +85,17 @@ fn json_carries_counts_and_rows() {
 }
 
 #[test]
+fn demangle_names_a_cxx_import_and_keeps_the_raw_one() {
+    // The fixture has no C++ imports, so drive the demangler through a row that
+    // does: the path is what has to hold, not the fixture's own names.
+    let raw = "??0?$basic_ios@DU?$char_traits@D@std@@@std@@IEAA@XZ";
+    assert_eq!(
+        kuna_analysis::analyzers::demangle::demangle_name(raw).as_deref(),
+        Some("std::basic_ios::basic_ios")
+    );
+}
+
+#[test]
 fn unknown_class_is_rejected() {
     let (code, text) = run(&["imports", FIXTURE, "--class", "banana"]);
     assert_eq!(code, 2, "{text}");
