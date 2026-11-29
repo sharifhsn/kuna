@@ -139,3 +139,7 @@ handler RVA to a flat body. A body containing a C `__try` token already has
 structured output. Comments and string literals do not count. The diagnostic
 does not decode protected ranges. Write the copy outside the indexed export
 so recorded byte offsets continue to identify the original bytes.
+
+Text saved from `kuna query` is also accepted. Its function address is
+matched using the virtual address in the header. Prototype-only and error
+rows are left alone.

@@ -32,3 +32,16 @@ class SehExportTest(unittest.TestCase):
             self.assertNotEqual(failure.returncode, 0)
             self.assertIn(b"conflicting handlers", failure.stderr)
             self.assertEqual(failure.stdout, b"")
+
+    def test_database_query_rows_only_annotate_function_definitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inventory = Path(tmp) / "rows.json"
+            source = Path(tmp) / "query.c"
+            rows = [dict(addr=hex(addr), handler_rva="0x98") for addr in (16, 32, 48)]
+            inventory.write_text(json.dumps(dict(entries=len(rows), rows=rows)))
+            body = (b"// Function: f @ 0x10 (rva 0x0..0x10, size 16)\nvoid f(void) {}\n"
+                    b"// Function: g @ 0x20 (rva 0x10..0x20, size 16)\nvoid g(void);\n"
+                    b"// Function: h @ 0x30 (rva 0x20..0x30, size 16)\n// error: missing {\n")
+            source.write_bytes(body)
+            result = subprocess.check_output([sys.executable, SCRIPT, inventory, source])
+            self.assertEqual(result, body.replace(b"void f", b"// SEH handler RVA 0x98; exception scopes unresolved in this export.\nvoid f"))

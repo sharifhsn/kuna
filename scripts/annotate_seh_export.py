@@ -6,9 +6,11 @@ import re
 import sys
 
 
-HEADER = re.compile(rb"^// Function: .* @ (0x[0-9a-fA-F]+)\r?\n$")
+HEX = rb"0x[0-9a-fA-F]+"
+HEADER = re.compile(rb"^// Function: .* @ (" + HEX + rb")(?: \(rva " + HEX
+                    + rb"\.\." + HEX + rb", size [0-9]+\))?\r?\n$")
 # Consume literals and comments before considering code tokens.
-TOKENS = re.compile(rb"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b__try\b""", re.S)
+TOKENS = re.compile(rb"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b__try\b|\{""", re.S)
 
 
 def address(value):
@@ -34,12 +36,23 @@ def handlers(inventory):
 def write_block(lines, handler, output):
     output.write(lines[0])
     body = b"".join(lines[1:])
-    if handler is not None and body.strip() and not any(m[0] == b"__try" for m in TOKENS.finditer(body)):
-        ending = b"\r\n" if lines[0].endswith(b"\r\n") else b"\n"
-        note = f"// SEH handler RVA {handler:#x}; exception scopes unresolved in this export.".encode()
-        if not body.startswith(note + ending):
-            output.write(note + ending)
+    has_body = False
+    for token in TOKENS.finditer(body):
+        if token[0] == b"__try":
+            break
+        if token[0] == b"{":
+            has_body = True
+    else:
+        if has_body:
+            write_note(lines[0], body, handler, output)
     output.write(body)
+
+
+def write_note(header, body, handler, output):
+    ending = b"\r\n" if header.endswith(b"\r\n") else b"\n"
+    note = f"// SEH handler RVA {handler:#x}; exception scopes unresolved in this export.".encode()
+    if not body.startswith(note + ending):
+        output.write(note + ending)
 
 
 def annotate(source, inventory, output):
