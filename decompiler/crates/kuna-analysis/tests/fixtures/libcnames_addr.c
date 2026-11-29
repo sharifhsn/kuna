@@ -1,5 +1,5 @@
 /* libcnames fixture: stack objects whose address a library call takes.
- * gcc 11.4 -O2 -fno-inline -fno-stack-protector -U_FORTIFY_SOURCE -o libcnames_addr_x86_64 libcnames_addr.c */
+ * gcc 11.4 -O2 -fno-inline -fno-stack-protector -U_FORTIFY_SOURCE -o libcnames_addr_stage_x86_64 libcnames_addr.c */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
