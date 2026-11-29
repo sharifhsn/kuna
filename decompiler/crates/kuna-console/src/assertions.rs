@@ -518,7 +518,6 @@ fn apply_one_program_scoped(prog: &mut ConsoleProgram, body: &Body) -> Result<()
         Body::Prototype { func, decl } => apply_prototype(prog, func, decl),
         Body::JumpTable { addr, targets } => crate::jump_targets::install(prog, *addr, targets),
         Body::Data { addr, space, decl } => apply_data(prog, space.as_deref(), *addr, decl),
-        Body::Data { addr, space, decl } => apply_data(prog, space.as_deref(), *addr, decl),
         Body::Import { addr, name } => {
             let slot = data_addr(prog, *addr)?;
             prog.declare_import(slot, name).map(|_| ()).map_err(|e| e.explain().to_string())

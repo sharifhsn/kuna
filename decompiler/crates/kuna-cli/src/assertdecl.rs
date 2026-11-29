@@ -165,13 +165,6 @@ pub(crate) fn console_form(
             };
             (Slot::Program, line)
         }
-        Body::Data { addr, space, decl } => (
-            Slot::Program,
-            match space {
-                Some(space) => format!("map address {space},{addr:#x} {decl}"),
-                None => format!("map address {addr:#x} {decl}"),
-            },
-        ),
         Body::Import { addr, name } => (Slot::Program, format!("map import {addr:#x} {name}")),
         Body::Param { func, index, storage, decl } => match names_another(func, target) {
             Some(f) => (Slot::Program, format!("map param {f}::{index} {storage} {decl}")),

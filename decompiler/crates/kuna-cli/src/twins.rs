@@ -287,7 +287,7 @@ fn mask(body: &[u8], base: u64, exec: &[(u64, u64)]) -> (Vec<u8>, usize) {
     // Spans an operand form already owns; the absolute pass must not re-mask
     // inside them, or the opcode byte itself becomes part of the blank.
     let mut fixed = vec![false; body.len()];
-    let mut blank = |out: &mut Vec<u8>, masked: &mut usize, from: usize, len: usize| {
+    let blank = |out: &mut Vec<u8>, masked: &mut usize, from: usize, len: usize| {
         for byte in out.iter_mut().skip(from).take(len) {
             if *byte != 0 {
                 *byte = 0;
@@ -315,7 +315,7 @@ fn mask(body: &[u8], base: u64, exec: &[(u64, u64)]) -> (Vec<u8>, usize) {
                 .is_some_and(|m| m & 0x38 == 0x10 || m & 0x38 == 0x20)
                 && body
                     .get(i + 1)
-                    .is_some_and(|m| m & 0xC7 == 0x05 || m & 0xC7 == 0x15) =>
+                    .is_some_and(|m| m & 0xC7 == 0x05) =>
             {
                 // FF /2 or FF /4, mod=00 rm=101: RIP-relative disp32.
                 blank(&mut out, &mut masked, i + 2, 4);
