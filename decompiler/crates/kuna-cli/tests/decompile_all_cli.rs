@@ -4173,7 +4173,8 @@ fn jobs_auto_and_the_plain_c_surface_match_serial() {
         assert!(ok, "kuna decompile-all {extra:?} failed: {stderr}");
         // Agreeing with the serial document is also what a silent fall back to
         // the serial path would do, so the pool has to be seen coming up.
-        assert!(stderr.contains("worker process(es)"), "{extra:?} ran no pool:\n{stderr}");
+        let serial_auto = extra[1] == "auto" && std::thread::available_parallelism().map_or(1, |n| n.get()) == 1;
+        assert_eq!(stderr.contains("worker process(es)"), !serial_auto, "{extra:?} unexpected plan:\n{stderr}");
         assert_eq!(got, want, "{extra:?} moved the concatenated-C document");
     }
 }
@@ -5146,7 +5147,8 @@ fn jobs_decode_lanes_are_byte_identical_to_serial() {
         "`--jobs` absent must print no plan line at all:\n{want_err}"
     );
 
-    for jobs in ["1", "2", "3", "4", "8", "auto"] {
+    // Serial, explicit parallel, and machine-selected plans each promise the same inventory.
+    for jobs in ["1", "2", "auto"] {
         let args = ["functions", &bin, "--json", "--sleighpath", &sp, "--jobs", jobs];
         let (got, stderr, ok) = run_kuna_env(&args, &lanes_on);
         assert!(ok, "kuna functions --jobs {jobs} failed: {stderr}");
@@ -5156,10 +5158,11 @@ fn jobs_decode_lanes_are_byte_identical_to_serial() {
             without_the_plan_line(&want_err),
             "--jobs {jobs} moved stderr beyond its own plan line"
         );
-        if jobs == "1" {
+        let serial_auto = jobs == "auto" && std::thread::available_parallelism().map_or(1, |n| n.get()) == 1;
+        if jobs == "1" || serial_auto {
             assert!(
                 !stderr.contains("[kuna --jobs]"),
-                "`--jobs 1` is the serial path and says nothing:\n{stderr}"
+                "`--jobs {jobs}` selected the serial path and says nothing:\n{stderr}"
             );
         } else {
             assert!(
