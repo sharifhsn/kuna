@@ -128,3 +128,14 @@ entries. A separate trial sharing one executable between the CLI, console and
 SLEIGH compiler saved 44.7 MiB. It also raised the toy compile's median from
 3.87 to 5.64 ms and its peak RSS from 4,402 to 11,334 KiB. The delivered
 layout keeps the four separate entry points.
+
+## Diagnostic for flat Windows exception-handling exports
+
+Save `kuna seh image.exe --json` and use the inventory from the exact image
+and image base used for the C export. To print an annotated copy, run
+`python3 scripts/annotate_seh_export.py handlers.json project/image.exe.c`.
+The command matches exported function headers by address and adds the recorded
+handler RVA to a flat body. A body containing a C `__try` token already has
+structured output. Comments and string literals do not count. The diagnostic
+does not decode protected ranges. Write the copy outside the indexed export
+so recorded byte offsets continue to identify the original bytes.
