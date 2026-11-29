@@ -4474,7 +4474,7 @@
     "data:libcnames-addr #2: with the option on read and write take buf",
     "data:libcnames-addr #3: with the option off the array is declared v2",
     "data:libcnames-addr #4: the array is declared buf",
-    "data:libcnames-addr #5: stat's structure is buf",
+    "data:libcnames-addr #5: stat's structure is st",
     "data:libcnames-addr #6: waitpid's status is stat_loc",
     "data:libcnames-addr #7: strtol's end pointer is endptr, a pointer named for a pointer",
     "data:libcnames-addr #8: fread's ptr names no structure",

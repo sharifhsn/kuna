@@ -8,7 +8,7 @@
 
     Stage / sub-stage: P6 "naming-policy".  With the option on, the
     pointer parameter's name names the object it points at, through every
-    reference to it: glibc's names as they are (`buf`, `stat_loc`, `endptr`,
+    reference to it: glibc's names as they are (`buf`, `st`, `stat_loc`, `endptr`,
     `tv`), a Windows SDK name less its `lp`/`p` pointer prefix (`lpBuffer`
     names the buffer `Buffer`, `lpNumberOfBytesRead` the count
     `NumberOfBytesRead`).  A name that says only that the argument is a
@@ -25,7 +25,7 @@
 
     Pass 1 sets the option off: `echo`'s buffer is `v2` and the Windows
     copy loop's buffer and counts are `v3`, `v2` and `v4`.  Pass 2 turns it
-    back on, the shipped default: `buf` for read's buffer and stat's
+    back on, the shipped default: `buf` for read's buffer, `st` for stat's
     structure, `stat_loc` for waitpid's status, `endptr` for strtol's end
     pointer, `tv` for the timeval explicit_bzero clears before
     gettimeofday fills it; fread's structure and the array passed to the
@@ -108,7 +108,7 @@ c3
 ^  write\(1,buf,n\);$</stringmatch>
 <stringmatch name="libcnames-addr #3: with the option off the array is declared v2" min="1" max="1">^  char v2 \[256\]; // stack - 0x108$</stringmatch>
 <stringmatch name="libcnames-addr #4: the array is declared buf" min="1" max="1">^  char buf \[256\]; // stack - 0x108$</stringmatch>
-<stringmatch name="libcnames-addr #5: stat's structure is buf" min="1" max="1">^  if \(0 &lt;= stat\(a0,&amp;buf\)\)$</stringmatch>
+<stringmatch name="libcnames-addr #5: stat's structure is st" min="1" max="1">^  if \(0 &lt;= stat\(a0,&amp;st\)\)$</stringmatch>
 <stringmatch name="libcnames-addr #6: waitpid's status is stat_loc" min="1" max="1">^    waitpid\(pid,&amp;stat_loc,0\);$</stringmatch>
 <stringmatch name="libcnames-addr #7: strtol's end pointer is endptr, a pointer named for a pointer" min="1" max="1">^  v1 = strtol\(a0,endptr,10\);$</stringmatch>
 <stringmatch name="libcnames-addr #8: fread's ptr names no structure" min="1" max="1">^  if \(fread\(&amp;v1,0x10,1,a0\) == 1\)$</stringmatch>
