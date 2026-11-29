@@ -71,3 +71,21 @@ that comparison.
 [Fixture source and build procedure](https://github.com/sharifhsn/kuna/tree/af2ae4b555bff739377915476b5801652f2d43f5)
 · [Windows build and map](https://github.com/sharifhsn/kuna/actions/runs/45875267182)
 · [Explicit version-selection check](https://github.com/sharifhsn/kuna/actions/runs/45881986323)
+
+## Score held-out labels
+
+Run `python3 scripts/score_crt_names.py labels.csv` once per build. Provide
+one row per public label, with columns `symbol,rva,size,expected_library,predicted_name_or_null,negative`.
+Use decimal or 0x-prefixed RVAs and sizes, an empty field or `null` for an
+abstention, and `true` for a known nonlibrary function. Copy the same prediction
+to every alias at an RVA. Each distinct start contributes once. Multiple names
+or owners at one start require abstention. Naming a tie counts against precision.
+The negative false-positive rate is the fraction of unambiguous negative
+starts that received a name. The library name
+miss rate counts incorrect and absent names among unambiguous library starts.
+A zero denominator produces JSON null. Results describe only the supplied rows.
+
+For the startup-family check, `startup_starts` counts distinct addresses with
+a CRT label beginning with `__scrt_`. Inspect `unresolved_startup` for missed,
+wrong, or ambiguous names. A zero startup count means the input supplied no
+coverage of this family.
