@@ -3971,6 +3971,47 @@ A binary with no strings is exit `0` with `count: 0` — an answer, not a failur
 An unreadable or unparseable binary, or an unknown `--section`, is exit `1` with
 the reason on stderr; a malformed command line is exit `2` with the usage block.
 
+## `kuna imports` — the import inventory, classified
+
+```bash
+kuna imports ./game.exe                              # module, symbol, IAT slot, class
+kuna imports ./game.exe --callers                    # plus how many sites call it, and where
+kuna imports ./game.exe --undocumented               # only the imports nobody can name from docs
+kuna imports ./game.exe --class sdk,crt --json
+kuna imports ./game.exe --module d3d12 --limit 20
+```
+
+The outside world an image reaches for, in one table. For a shipping Windows
+binary this is also most of the documentation that still exists: the APIs are
+named by the import table while the functions are not, so the import set says
+which way to read a body (`WriteFile` with a buffer argument is a write, not a
+computation) and which headers a signature can come from.
+
+`class` is a coarse statement about where the documentation lives, never about
+how the call behaves:
+
+| `class` | Modules |
+|---|---|
+| `crt` | `msvcp*`, `msvcrt`, `ucrtbase`, `vcruntime*`, `concrt*`, `api-ms-win-crt-*` |
+| `win32` | `kernel32`, `ntdll`, `user32`, `advapi32`, `bcrypt`, `winhttp`, `mfplat`, `gameinput`, `api-ms-win-core-*`, `ext-ms-win-*` |
+| `sdk` | `d3d12*`, `xbox*`, `xg_*`, `xapu`, `AcpHal`, `xmem`, `XCurl`, `libHttpClient`, `chad`, `amd_fidelityfx*` |
+| `thirdparty` | `Bink2*` and the like |
+| `unknown` | everything else — read the row by hand |
+
+`--callers` is a floor, not a total: it counts `call [rip+disp32]` and
+`jmp [rip+disp32]` only. A slot reached through a register (a copied pointer, a
+thunk's data) is not counted, so a `0` means "no direct caller", not "unused".
+The counts exist to order the work — the import with 400 callers blocks 400
+bodies — and the first four sites are printed so the tallest can be opened
+directly.
+
+`--json` is `{imports, modules, documented, undocumented, callers, rows}` with
+`module`, `symbol`, `slot`, `class` and, under `--callers`, `callers` per row.
+
+A module whose import names are absent on disk (a zeroed name table in a
+partly-virtual section) still gets a row: the symbol reads `?` and the class is
+`unknown`, because the ordinal is all that is left to look up.
+
 ## `kuna crypto` — the crypto-constant inventory
 
 ```bash

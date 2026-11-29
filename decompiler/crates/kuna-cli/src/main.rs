@@ -2,25 +2,26 @@
 
 mod args;
 mod armember;
+mod assertdecl;
 mod blobs;
 mod callgraph;
 mod catalog;
 mod crypto;
 mod cryptosig;
 mod decompile;
-mod docs;
 mod decompile_all;
-mod decompile_project;
 mod decompile_graph;
+mod decompile_project;
 mod disassemble;
+mod docs;
 mod embedded_specs;
 mod fid;
 mod flirt;
 mod followimages;
-mod assertdecl;
 mod funcdecl;
 mod function_info;
 mod image;
+mod imports;
 mod interior;
 mod jobs;
 mod jsonfmt;
@@ -32,12 +33,12 @@ mod nonnative;
 mod optname;
 mod output;
 mod paths;
+mod ppc32_pic_note;
 #[cfg(test)]
 mod project_bench;
 mod project_db;
 mod project_shards;
 mod project_stream;
-mod ppc32_pic_note;
 mod runtime_hints;
 mod rust_signatures;
 mod seh;
@@ -68,6 +69,7 @@ const COMMANDS: &[(&str, CommandHandler)] = &[
     ("read", disassemble::run_read),
     ("twins", twins::run),
     ("seh", seh::run),
+    ("imports", imports::run),
     ("xrefs", xrefs::run),
     ("strings", strings::run),
     ("crypto", crypto::run),
@@ -158,7 +160,11 @@ fn main() -> ExitCode {
 }
 
 fn usage() {
-    let names = COMMANDS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("|");
+    let names = COMMANDS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join("|");
     eprintln!(
         "usage: kuna <{names}> ...\n\
          \n\
@@ -173,6 +179,7 @@ fn usage() {
          kuna query <db> [--rva 0x...] [--range 0xA..0xB] [--name PATTERN] [--helpers] [--json]\n\
          kuna functions <binary> [--isa auto|arm|thumb] [--json] [--jobs N|auto] [--mode auto|reliable|aggressive|fast] [--define-function S[-E][=N]|@FILE]... [--raw-image --target T --base VMA (--entry|--addr VMA)...]\n\
          kuna seh <binary> [--limit N] [--json]
+         kuna imports <binary> [--callers] [--module SUBSTR].. [--class CLASSES] [--undocumented] [--limit N] [--json]
 \
          kuna twins <binary> --define-function S-E|@FILE.. [--min-bytes N] [--json]
 \
@@ -326,12 +333,27 @@ fn cmd_test(argv: &[String]) -> Result<i32, String> {
 }
 
 #[cfg(feature = "jvm")]
-fn run_jvm_tests(dir: Option<String>, names: Vec<String>, json: bool, jobs: Option<usize>) -> Result<i32, String> {
-    Ok(nonnative::corpus::run(&nonnative::corpus::JvmTestArgs { dir, names, json, jobs }))
+fn run_jvm_tests(
+    dir: Option<String>,
+    names: Vec<String>,
+    json: bool,
+    jobs: Option<usize>,
+) -> Result<i32, String> {
+    Ok(nonnative::corpus::run(&nonnative::corpus::JvmTestArgs {
+        dir,
+        names,
+        json,
+        jobs,
+    }))
 }
 
 #[cfg(not(feature = "jvm"))]
-fn run_jvm_tests(_dir: Option<String>, _names: Vec<String>, _json: bool, _jobs: Option<usize>) -> Result<i32, String> {
+fn run_jvm_tests(
+    _dir: Option<String>,
+    _names: Vec<String>,
+    _json: bool,
+    _jobs: Option<usize>,
+) -> Result<i32, String> {
     Err("this kuna was built without the JVM engine (cargo feature `jvm`)".into())
 }
 
@@ -531,8 +553,11 @@ fn cmd_modes(argv: &[String]) -> i32 {
         for m in kuna_decomp::modes::MODE_TABLE {
             let _ = writeln!(text, "{}", m.name);
             let _ = writeln!(text, "  {}", m.summary);
-            let joined: Vec<String> =
-                m.overrides.iter().map(|(o, v)| format!("{o}={v}")).collect();
+            let joined: Vec<String> = m
+                .overrides
+                .iter()
+                .map(|(o, v)| format!("{o}={v}"))
+                .collect();
             if m.automatic {
                 let _ = writeln!(
                     text,

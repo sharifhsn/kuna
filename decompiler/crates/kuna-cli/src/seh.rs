@@ -87,7 +87,10 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             "--limit" => {
                 let v = take(argv, &mut i, "--limit")?;
-                limit = Some(v.parse().map_err(|_| format!("--limit: {v} is not a number"))?);
+                limit = Some(
+                    v.parse()
+                        .map_err(|_| format!("--limit: {v} is not a number"))?,
+                );
                 i += 1;
             }
             f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
@@ -99,7 +102,11 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
         }
     }
-    Ok(Args { binary: binary.ok_or("no binary given")?, limit, json })
+    Ok(Args {
+        binary: binary.ok_or("no binary given")?,
+        limit,
+        json,
+    })
 }
 
 #[derive(Clone)]
@@ -127,6 +134,12 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
+/// Every `(IAT slot RVA, "module!symbol")` the import directory names, for
+/// commands that report on imports rather than unwind data.
+pub(crate) fn import_entries(b: &[u8]) -> Result<Vec<(u32, String)>, String> {
+    Ok(parse_pe(b)?.imports.into_iter().collect())
+}
+
 fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
@@ -149,8 +162,14 @@ fn parse_pe(b: &[u8]) -> Result<Pe, String> {
     }
     let base = u64_at(b, opt + 24).ok_or("no image base")?;
     let dirs = opt + 112;
-    let exception_dir = (u32_at(b, dirs + 3 * 8).unwrap_or(0), u32_at(b, dirs + 3 * 8 + 4).unwrap_or(0));
-    let import_dir = (u32_at(b, dirs + 8).unwrap_or(0), u32_at(b, dirs + 12).unwrap_or(0));
+    let exception_dir = (
+        u32_at(b, dirs + 3 * 8).unwrap_or(0),
+        u32_at(b, dirs + 3 * 8 + 4).unwrap_or(0),
+    );
+    let import_dir = (
+        u32_at(b, dirs + 8).unwrap_or(0),
+        u32_at(b, dirs + 12).unwrap_or(0),
+    );
     let sec = opt + opt_size;
     let mut sections = Vec::with_capacity(nsec);
     for i in 0..nsec {
@@ -162,7 +181,13 @@ fn parse_pe(b: &[u8]) -> Result<Pe, String> {
             raw: u32_at(b, at + 20).ok_or("truncated section table")?,
         });
     }
-    let mut pe = Pe { base, sections, exception_dir, import_dir, imports: BTreeMap::new() };
+    let mut pe = Pe {
+        base,
+        sections,
+        exception_dir,
+        import_dir,
+        imports: BTreeMap::new(),
+    };
     pe.imports = read_imports(b, &pe.sections, dirs, &pe);
     Ok(pe)
 }
@@ -188,7 +213,9 @@ fn read_imports(b: &[u8], secs: &[Section], dirs: usize, pe: &Pe) -> BTreeMap<u3
     let _ = dirs;
     let mut desc = 0u32;
     while desc * 20 < dir_size {
-        let Some(d) = read_at(b, secs, dir_rva + desc * 20, 20) else { break };
+        let Some(d) = read_at(b, secs, dir_rva + desc * 20, 20) else {
+            break;
+        };
         let name_rva = u32::from_le_bytes(d[12..16].try_into().expect("4"));
         let first = u32::from_le_bytes(d[16..20].try_into().expect("4"));
         if name_rva == 0 || first == 0 {
@@ -204,7 +231,9 @@ fn read_imports(b: &[u8], secs: &[Section], dirs: usize, pe: &Pe) -> BTreeMap<u3
             let symbol = if value >> 63 == 1 {
                 format!("ordinal_{}", value & 0xffff)
             } else {
-                read_cstr(b, secs, value as u32).unwrap_or_else(|| "?".into())
+                // `IMAGE_IMPORT_BY_NAME` is a hint WORD then the name; the
+                // thunk points at the hint, so skip it before reading.
+                read_cstr(b, secs, value as u32 + 2).unwrap_or_else(|| "?".into())
             };
             out.insert(first + i * 8, format!("{module}!{symbol}"));
             i += 1;
@@ -243,13 +272,16 @@ fn personality(b: &[u8], pe: &Pe, handler: u32) -> Option<(String, Option<u32>)>
                     if !matches!(body[i], 0xE8 | 0xFF) || (body[i] == 0xFF && body[i + 1] != 0x15) {
                         continue;
                     }
-                    let slot = if body[i] == 0xE8 {
-                        handler.wrapping_add(i as u32 + 5)
-                            .wrapping_add_signed(i32::from_le_bytes(body[i + 1..i + 5].try_into().expect("4")))
-                    } else {
-                        handler.wrapping_add(i as u32 + 6)
-                            .wrapping_add_signed(i32::from_le_bytes(body[i + 2..i + 6].try_into().expect("4")))
-                    };
+                    let slot =
+                        if body[i] == 0xE8 {
+                            handler.wrapping_add(i as u32 + 5).wrapping_add_signed(
+                                i32::from_le_bytes(body[i + 1..i + 5].try_into().expect("4")),
+                            )
+                        } else {
+                            handler.wrapping_add(i as u32 + 6).wrapping_add_signed(
+                                i32::from_le_bytes(body[i + 2..i + 6].try_into().expect("4")),
+                            )
+                        };
                     if let Some(sym) = pe.imports.get(&slot) {
                         return Some((format!("{name} -> {sym}"), Some(slot)));
                     }
@@ -277,16 +309,21 @@ fn report(args: &Args) -> Result<String, String> {
     }
     let mut rows: Vec<Json> = Vec::new();
     let count = pe.exception_dir.1 as usize / 12;
-    let dir_off = offset_of(&pe.sections, pe.exception_dir.0).ok_or("exception directory is not file-backed")?;
+    let dir_off = offset_of(&pe.sections, pe.exception_dir.0)
+        .ok_or("exception directory is not file-backed")?;
     for i in 0..count {
         let at = dir_off + i * 12;
-        let Some(entry) = bytes.get(at..at + 12) else { break };
+        let Some(entry) = bytes.get(at..at + 12) else {
+            break;
+        };
         let begin = u32::from_le_bytes(entry[0..4].try_into().expect("4"));
         let unwind = u32::from_le_bytes(entry[8..12].try_into().expect("4"));
         if unwind == 0 {
             continue;
         }
-        let Some(info) = read_at(&bytes, &pe.sections, unwind, 4) else { continue };
+        let Some(info) = read_at(&bytes, &pe.sections, unwind, 4) else {
+            continue;
+        };
         let flags = info[0] >> 3;
         if flags & 0x3 == 0 {
             continue; // chain info alone: the entry in front of this one owns it
@@ -296,13 +333,21 @@ fn report(args: &Args) -> Result<String, String> {
         // them, 4-aligned.
         let codes = u32::from(info[2]);
         let handler_at = unwind + ((4 + codes * 2 + 3) & !3);
-        let Some(hbytes) = read_at(&bytes, &pe.sections, handler_at, 4) else { continue };
+        let Some(hbytes) = read_at(&bytes, &pe.sections, handler_at, 4) else {
+            continue;
+        };
         let handler = u32::from_le_bytes(hbytes.try_into().expect("4"));
         let mut row = vec![
-            ("addr".to_string(), Json::Str(format!("0x{:x}", pe.base + u64::from(begin)))),
+            (
+                "addr".to_string(),
+                Json::Str(format!("0x{:x}", pe.base + u64::from(begin))),
+            ),
             ("unwind_rva".to_string(), Json::Str(format!("0x{unwind:x}"))),
             ("flags".to_string(), Json::Number(flags.to_string())),
-            ("handler_rva".to_string(), Json::Str(format!("0x{handler:x}"))),
+            (
+                "handler_rva".to_string(),
+                Json::Str(format!("0x{handler:x}")),
+            ),
         ];
         if let Some((name, slot)) = personality(&bytes, &pe, handler) {
             row.push(("personality".to_string(), Json::Str(name)));
@@ -354,14 +399,24 @@ mod tests {
 
     #[test]
     fn section_lookup_stops_at_raw_size() {
-        let secs = [Section { va: 0x1000, vsize: 0x2000, raw: 0x400, raw_size: 0x100 }];
+        let secs = [Section {
+            va: 0x1000,
+            vsize: 0x2000,
+            raw: 0x400,
+            raw_size: 0x100,
+        }];
         assert_eq!(offset_of(&secs, 0x1000), Some(0x400));
         assert_eq!(offset_of(&secs, 0x1100), None); // past raw, inside virtual size
     }
 
     #[test]
     fn a_thunk_names_its_slot_and_a_plain_body_does_not() {
-        let secs = [Section { va: 0x1000, vsize: 0x100, raw: 0x400, raw_size: 0x100 }];
+        let secs = [Section {
+            va: 0x1000,
+            vsize: 0x100,
+            raw: 0x400,
+            raw_size: 0x100,
+        }];
         let mut b = vec![0u8; 0x500];
         // handler at 0x1000: jmp [rip+0x10] -> slot 0x1016
         b[0x400..0x406].copy_from_slice(&[0xFF, 0x25, 0x10, 0x00, 0x00, 0x00]);

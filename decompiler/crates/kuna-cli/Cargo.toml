@@ -62,6 +62,10 @@ name = "catalog_cli"
 path = "tests/catalog_cli.rs"
 
 [[test]]
+name = "imports_cli"
+path = "tests/imports_cli.rs"
+
+[[test]]
 name = "seh_cli"
 path = "tests/seh_cli.rs"
 
