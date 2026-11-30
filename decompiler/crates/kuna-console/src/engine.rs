@@ -2582,6 +2582,25 @@ impl ConsoleProgram {
     /// The caller-declared (or `.pdata`-authoritative) byte extent of the
     /// function entered at `vma`, or [`UNBOUNDED_SIZE`] when none was declared
     /// — the value every load of that entry passes as the analysis-size bound.
+    /// The declared (`.pdata`) entry whose extent holds `vma`, with its size.
+    ///
+    /// [`Self::declared_extent`] answers only for an exact entry address, so it
+    /// is useless to a caller that was handed a *site* — an oracle stop point,
+    /// a crash rip, an indirect call target — and needs to know which function
+    /// it is inside. This is the containing lookup those callers want.
+    pub fn declared_extent_containing(&self, vma: u64) -> Option<(u64, u64)> {
+        let vma = self.thumb_normalized(vma);
+        let (&start, &size) = self.pdata_extents.range(..=vma).next_back()?;
+        let size = size as u64;
+        (vma < start.saturating_add(size)).then_some((start, size))
+    }
+
+    /// Every declared (`.pdata`) entry, ascending — for a sweep that has to
+    /// walk the declarations rather than look one up.
+    pub fn declared_extent_entries(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.pdata_extents.iter().map(|(&start, &size)| (start, size as u64))
+    }
+
     pub fn declared_extent(&self, vma: u64) -> int4 {
         self.declared_extents
             .get(&vma)
@@ -3558,6 +3577,22 @@ impl ConsoleProgram {
                         }
                     }
                     self.pdata_extents.clear();
+                    for (begin, end) in kuna_analysis::entry::pe64_pdata_extents(&bytes) {
+                        if let Ok(size) = int4::try_from(end.saturating_sub(begin)) {
+                            if size > 0 {
+                                self.pdata_extents.insert(begin, size);
+                            }
+                        }
+                    }
+                    if !self.pdata_extents.is_empty() {
+                        self.declared_revision = next_revision();
+                    }
+                }
+                // The exception table is the compiler's own declaration of every
+                // function and its bound, so keep it whether or not the
+                // pdata-only inventory mode is on: an address query (`kuna
+                // extent`, a listing pinned to a site) needs it either way.
+                if self.pdata_extents.is_empty() {
                     for (begin, end) in kuna_analysis::entry::pe64_pdata_extents(&bytes) {
                         if let Ok(size) = int4::try_from(end.saturating_sub(begin)) {
                             if size > 0 {

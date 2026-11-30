@@ -1,5 +1,6 @@
 //! Command dispatch for the kuna CLI.
 
+mod addr;
 mod args;
 mod armember;
 mod assertdecl;
@@ -71,6 +72,9 @@ const COMMANDS: &[(&str, CommandHandler)] = &[
     ("seh", seh::run),
     ("imports", imports::run),
     ("xrefs", xrefs::run),
+    ("extent", addr::extent_run),
+    ("insns", addr::insns_run),
+    ("callers", addr::callers_run),
     ("strings", strings::run),
     ("crypto", crypto::run),
     ("blobs", blobs::run),

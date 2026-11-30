@@ -374,6 +374,18 @@ fn load_args(args: &DisArgs, options: Vec<(String, String)>) -> Args {
 fn listing_for(args: &DisArgs, prog: &ConsoleProgram, region: Region) -> Result<Listing, String> {
     require_mapped(args, prog, &region)?;
     let (view, mut notes) = choose_view(prog, &region, args.view.unwrap_or(ViewRequest::Auto));
+    // Say when the request was not a row start, so a listing that begins
+    // earlier than asked does not look like a wrong answer.
+    if view == View::Code && (args.by_address || looks_like_addr(args.spec.trim())) {
+        if let Ok(req) = parse_addr(args.spec.trim()) {
+            if req != region.start {
+                notes.push(format!(
+                    "0x{req:x} is not an instruction boundary; listing from 0x{:x}",
+                    region.start
+                ));
+            }
+        }
+    }
     let text = match view {
         View::Code => {
             let CodeWalk { rows, truncated, folded, skipped, anchored } =
@@ -656,6 +668,28 @@ fn walk_data(prog: &ConsoleProgram, region: &Region, count: Option<usize>) -> (V
 /// clip each other, `--count` alone leaves no byte stop at all, and with none of
 /// them the stop is derived — the function's inventory extent, or
 /// [`DEFAULT_WINDOW_BYTES`] for an address no CODE-section function owns.
+/// The instruction start at or below `addr` within the declared extent that
+/// holds it. `None` when there is no declaration or `addr` already starts one.
+fn snap_to_row(prog: &ConsoleProgram, addr: u64) -> Option<u64> {
+    let (start, _) = prog.declared_extent_containing(addr)?;
+    let mut at = start;
+    let mut last = start;
+    for _ in 0..0x10000 {
+        if at >= addr {
+            return (last != addr).then_some(last);
+        }
+        let mut mnem = String::new();
+        let mut body = String::new();
+        let len = prog.disassemble_at_into(at, &mut mnem, &mut body).ok()?;
+        if len <= 0 {
+            return None;
+        }
+        last = at;
+        at += len as u64;
+    }
+    None
+}
+
 fn resolve_region(prog: &ConsoleProgram, args: &DisArgs) -> Result<Region, String> {
     let spec = args.spec.trim();
     let addressy = args.by_address || looks_like_addr(spec);
@@ -699,6 +733,22 @@ fn resolve_region(prog: &ConsoleProgram, args: &DisArgs) -> Result<Region, Strin
         (start, None, false)
     } else if addressy {
         let addr = parse_addr(spec)?;
+        // An address copied off a trace or a crash is often a byte *inside* an
+        // instruction, and decoding from there invents rows the CPU never runs.
+        // Move to the instruction start the image declares and say so.
+        if args.view != Some(ViewRequest::Data) {
+            if let Some(start) = snap_to_row(prog, addr).filter(|start| *start != addr) {
+                return Ok(bound_to_image(prog, Region {
+                    start,
+                    end: None,
+                    name: name_at(prog, start),
+                    derived: false,
+                    from_entry: false,
+                    mapped_end: None,
+                    word_size,
+                }, raw));
+            }
+        }
         // An ARM caller legitimately holds an odd `entry|1` Thumb address; the
         // inventory folds the mode bit, so resolve through it when it knows the
         // entry and list where the instructions actually are.
