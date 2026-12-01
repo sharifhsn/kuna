@@ -1845,6 +1845,7 @@ fn load_program_with_rust_profiles(
         defaults.functions_inventory() && args.apply_rust_signatures.is_none(),
     );
 
+    let t_load = std::time::Instant::now();
     let spec_roots = spec_roots(args.sleighpath.as_deref());
     let target = args.target.as_deref().unwrap_or("");
     let mut prog = if args.raw_image && matches!(defaults, DriverDefaults::RawView) {
@@ -1899,6 +1900,7 @@ fn load_program_with_rust_profiles(
         format!("{msg}{raw_hint}")
     })?;
 
+    tick(t_load, "bootstrap+options");
     let non_x86_64 = !prog.arch().archid.starts_with("x86:LE:64:");
     for (name, value) in driver_default_options_for_arch(
         non_x86_64,
@@ -1961,10 +1963,12 @@ fn load_program_with_rust_profiles(
             prog.request_rust_profiles(request);
         }
     }
+    tick(t_load, "pre-commit");
     prog.commit_pending_analysis()
         .map_err(|e| format!("read symbols (analysis commit) failed: {}", e.explain()))?;
     // AFTER the commit: a caller-declared boundary is an assertion that outranks
     // whatever discovery decided about the same address.
+    tick(t_load, "commit");
     crate::funcdecl::apply(&mut prog, &args.func_decls)?;
     // The `--assert` plane, same slot and for the same reason: a caller-declared
     // fact outranks whatever discovery decided about it. The program-scoped
@@ -1981,7 +1985,15 @@ fn load_program_with_rust_profiles(
     if args.jobs_worker.is_none() {
         kuna_console::kuna_callwide::prepare(&mut prog);
     }
+    tick(t_load, "post");
     Ok(prog)
+}
+
+/// Phase timer for `KUNA_LOAD_TIMES=1`: where a load spends its seconds.
+fn tick(t: std::time::Instant, what: &str) {
+    if std::env::var_os("KUNA_LOAD_TIMES").is_some() {
+        eprintln!("[load] {what} {:.3}s", t.elapsed().as_secs_f64());
+    }
 }
 
 /// What a name miss says beyond the miss itself: the `; `-separated tail of

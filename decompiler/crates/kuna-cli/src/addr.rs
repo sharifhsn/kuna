@@ -36,7 +36,6 @@
 //! of the 14 preceding bytes and taking the one whose length lands exactly on
 //! the address. Bytes that do not decode are `.byte` rows, never skipped.
 
-use kuna_sleigh::loadimage::section_flags;
 
 use crate::args::take_value as take;
 use crate::decompile_all::{Args, DriverDefaults};
@@ -83,6 +82,11 @@ fn parse_hex(s: &str) -> Result<u64, String> {
 
 fn load(binary: &str, mode: Option<&str>, options: Vec<(String, String)>) -> Result<kuna_console::engine::ConsoleProgram, String> {
     let options = crate::decompile_all::mode_options_for_binary(mode, binary, options)?;
+
+    // The import-thunk naming scan is two thirds of a load and these verbs never
+    // read a name; `--option iatthunks on` cannot reach load time, so state the
+    // gate directly.
+    std::env::set_var(kuna_analysis::loader::pe_iat::IAT_THUNKS_ENV, "off");
     let args = Args {
         binary: binary.to_string(),
         no_vars: true,
@@ -96,7 +100,7 @@ fn load(binary: &str, mode: Option<&str>, options: Vec<(String, String)>) -> Res
 /// Decode one instruction at `vma`; `None` where the bytes are not an
 /// instruction. The engine's own decoder, so a `.byte` row and a real one are
 /// never confused.
-fn decode_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(String, String, usize)> {
+pub(crate) fn decode_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(String, String, usize)> {
     let mut bytes = Vec::new();
     if !prog.read_bytes_into(vma, MAX_INSN as usize, &mut bytes) || bytes.is_empty() {
         return None;
@@ -119,7 +123,7 @@ fn decode_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(S
 /// two-byte decode starting at `i+2` that also lands on `i+4`, so `i+4` looks
 /// like a boundary although the CPU never starts there. Without an extent (a
 /// data blob) the predecessor test is the only answer there is.
-fn is_boundary(prog: &kuna_console::engine::ConsoleProgram, vma: u64, extent: Option<u64>) -> bool {
+pub(crate) fn is_boundary(prog: &kuna_console::engine::ConsoleProgram, vma: u64, extent: Option<u64>) -> bool {
     if let Some(start) = extent {
         let mut at = start;
         for _ in 0..0x10000 {
@@ -146,7 +150,7 @@ fn is_boundary(prog: &kuna_console::engine::ConsoleProgram, vma: u64, extent: Op
 }
 
 /// The nearest instruction start at or below `vma`, from the extent start.
-fn snap_back(
+pub(crate) fn snap_back(
     prog: &kuna_console::engine::ConsoleProgram,
     vma: u64,
     extent: Option<u64>,
@@ -180,7 +184,14 @@ fn containing(extents: &[(u64, u64, u64)], addr: u64) -> Option<(u64, u64)> {
     (addr < end).then_some((start, end))
 }
 
-fn section_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(u64, u64, u32)> {
+pub(crate) use kuna_sleigh::loadimage::section_flags;
+
+/// Load a program for a session: same defaults as the address verbs.
+pub(crate) fn load_for_session(argv: &[String]) -> Result<kuna_console::engine::ConsoleProgram, String> {
+    load(&argv[0], None, Vec::new())
+}
+
+pub(crate) fn section_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(u64, u64, u32)> {
     prog.sections().into_iter().find(|(start, size, _)| vma >= *start && vma - start < *size)
 }
 
