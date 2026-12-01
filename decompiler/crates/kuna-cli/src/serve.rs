@@ -26,8 +26,33 @@ use kuna_console::engine::ConsoleProgram;
 
 use crate::addr;
 
+/// The option bundle a one-function decompile runs under: declared boundaries,
+/// no whole-image sweep. This is `--only-declared` spelled as the script does.
+const DECOMPILE_OPTIONS: &[(&str, &str)] = &[
+    ("entry_disc", "off"),
+    ("fast_funcdisc", "off"),
+    ("funcstart_patterns", "off"),
+    ("aif", "off"),
+    ("listing", "off"),
+    ("rtti", "off"),
+    ("strings", "off"),
+    ("widestrings", "off"),
+    ("ptrentry", "off"),
+    ("addrtakenentry", "off"),
+    ("unwindstarts", "off"),
+    ("elfmain", "off"),
+    ("poolentry", "off"),
+    ("blobs", "off"),
+];
+
 struct Session {
     prog: ConsoleProgram,
+    binary: String,
+    /// Built on the first `decompile`, never for an address-only session.
+    decompiler: Option<(ConsoleProgram, crate::decompile_all::Args)>,
+    /// Every direct call/jump site, sorted by target: built once, because the
+    /// scan is 99 MB and a session asks it repeatedly.
+    sites: Option<Vec<(u64, u64, bool)>>,
 }
 
 impl Session {
@@ -70,33 +95,90 @@ impl Session {
         Ok(rows)
     }
 
-    fn callers(&self, target: u64, out: &mut dyn Write) -> Result<usize, String> {
-        let mut rows = 0usize;
-        for (start, size, flags) in self.prog.sections() {
-            if flags & addr::section_flags::CODE == 0 {
-                continue;
-            }
-            let mut bytes = Vec::new();
-            if !self.prog.read_bytes_into(start, size as usize, &mut bytes) {
-                continue;
-            }
-            for i in 0..bytes.len().saturating_sub(4) {
-                if bytes[i] != 0xe8 && bytes[i] != 0xe9 {
+    fn callers(&mut self, target: u64, out: &mut dyn Write) -> Result<usize, String> {
+        if self.sites.is_none() {
+            // ~2.2M sites in a 99 MB `.text`; preallocating skips the doubling
+            // memcpy over 56 MB.
+            let mut sites: Vec<(u64, u64, bool)> = Vec::with_capacity(2_400_000);
+            for (start, size, flags) in self.prog.sections() {
+                if flags & addr::section_flags::CODE == 0 {
                     continue;
                 }
-                let rel = i32::from_le_bytes([bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4]]);
-                let at = start + i as u64;
-                if at.wrapping_add(5).wrapping_add_signed(rel as i64) == target {
-                    writeln!(out, "{target:#x}\t{at:#x}\t{}", if bytes[i] == 0xe9 { "tail" } else { "call" })
-                        .map_err(|e| e.to_string())?;
-                    rows += 1;
+                let mut bytes = Vec::with_capacity(size as usize);
+                if !self.prog.read_bytes_into(start, size as usize, &mut bytes) {
+                    continue;
+                }
+                // SIMD over the opcode byte: the section is 99 MB and only
+                // `e8`/`e9` matter, so AVX2 finds them instead of every byte.
+                for i in memchr::memchr2_iter(0xe8, 0xe9, &bytes) {
+                    if i + 4 >= bytes.len() {
+                        break;
+                    }
+                    let rel = i32::from_le_bytes([bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4]]);
+                    let at = start + i as u64;
+                    let dest = at.wrapping_add(5).wrapping_add_signed(rel as i64);
+                    sites.push((dest, at, bytes[i] == 0xe9));
                 }
             }
+            if std::env::var_os("KUNA_DBG").is_some() {
+                eprintln!("[serve] sites {}", sites.len());
+            }
+            sites.sort_unstable();
+            self.sites = Some(sites);
+        }
+        let sites = self.sites.as_ref().unwrap();
+        let from = sites.partition_point(|s| s.0 < target);
+        let mut rows = 0usize;
+        for (dest, at, tail) in &sites[from..] {
+            if *dest != target {
+                break;
+            }
+            writeln!(out, "{dest:#x}\t{at:#x}\t{}", if *tail { "tail" } else { "call" })
+                .map_err(|e| e.to_string())?;
+            rows += 1;
         }
         Ok(rows)
     }
 
-    fn answer(&self, line: &str, out: &mut dyn Write) -> Result<bool, String> {
+    fn decompile(&mut self, target: &str, out: &mut dyn Write) -> Result<usize, String> {
+        if self.decompiler.is_none() {
+            std::env::set_var(kuna_analysis::loader::pe_iat::ONE_FN_ENV, "1");
+            std::env::set_var(kuna_analysis::loader::pe_iat::IAT_THUNKS_ENV, "off");
+            let options: Vec<(String, String)> =
+                DECOMPILE_OPTIONS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let args = crate::decompile_all::Args {
+                binary: self.binary.clone(),
+                options,
+                ..crate::decompile_all::Args::serial()
+            };
+            let prog = crate::decompile_all::load_program(&args, crate::decompile_all::DriverDefaults::Decompile)?;
+            self.decompiler = Some((prog, args));
+        }
+        let (prog, args) = self.decompiler.as_mut().unwrap();
+        // The target is always an address here: a session is asked about
+        // addresses, and a numeric `--addr` keeps `resolve_targets` from needing
+        // a discovered entry (a declared-only load has almost none).
+        let value = u64::from_str_radix(target.trim_start_matches("0x"), 16)
+            .map_err(|_| format!("`{target}` is not a hex address"))?;
+        args.addrs = vec![kuna_console::engine::EntrySelector::Numeric(value)];
+        let target = target.to_string();
+        match crate::decompile::decompile_on(prog, args, &target) {
+            Ok((text, failure)) => {
+                let mut lines = 0;
+                for l in text.lines() {
+                    writeln!(out, "{l}").map_err(|e| e.to_string())?;
+                    lines += 1;
+                }
+                if let Some(f) = failure {
+                    writeln!(out, "# {f}").map_err(|e| e.to_string())?;
+                }
+                Ok(lines)
+            }
+            Err((message, _)) => Err(message),
+        }
+    }
+
+    fn answer(&mut self, line: &str, out: &mut dyn Write) -> Result<bool, String> {
         let mut parts = line.split_whitespace();
         let Some(verb) = parts.next() else { return Ok(true) };
         let hex = |s: Option<&str>| -> Result<u64, String> {
@@ -117,6 +199,10 @@ impl Session {
                 let end = hex(parts.next())?;
                 self.insns(at, end, out)?
             }
+            "decompile" => {
+                let target = parts.next().ok_or("missing address")?;
+                self.decompile(target, out)?
+            }
             "callers" => {
                 let mut n = 0;
                 for a in parts {
@@ -132,12 +218,16 @@ impl Session {
 }
 
 fn load(binary: &str) -> Result<Session, String> {
-    let args = vec![binary.to_string()];
-    let prog = crate::addr::load_for_session(&args)?;
-    Ok(Session { prog })
+    // The same option bundle the one-function decompile runs under: a session
+    // answers about addresses and bodies, so the whole-image sweeps buy nothing.
+    let options: Vec<(String, String)> =
+        DECOMPILE_OPTIONS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let prog = crate::addr::load_for_session(binary, options)?;
+    Ok(Session { prog, binary: binary.to_string(), decompiler: None, sites: None })
 }
 
-fn serve(stream: UnixStream, session: &Session) -> std::io::Result<()> {
+
+fn serve(stream: UnixStream, session: &mut Session) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut out = stream;
     let mut line = String::new();
@@ -192,6 +282,7 @@ pub fn serve_run(argv: &[String]) -> i32 {
     };
     match socket {
         None => {
+            let mut session = session;
             let stdin = std::io::stdin();
             let mut out = std::io::stdout();
             for line in stdin.lock().lines() {
@@ -216,10 +307,11 @@ pub fn serve_run(argv: &[String]) -> i32 {
                     return 1;
                 }
             };
+            let mut session = session;
             for stream in listener.incoming() {
                 match stream {
                     Ok(s) => {
-                        let _ = serve(s, &session);
+                        let _ = serve(s, &mut session);
                     }
                     Err(e) => eprintln!("# serve: {e}"),
                 }

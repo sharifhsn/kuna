@@ -1849,7 +1849,17 @@ fn load_program_with_rust_profiles(
     // A single-function decompile names nothing through the `FF 25` veneers;
     // naming them costs two thirds of a load. Reached before bootstrap, which is
     // where the scan runs.
-    if matches!(defaults, DriverDefaults::Decompile) && args.addrs.len() == 1 {
+    if std::env::var_os("KUNA_DBG").is_some() {
+        eprintln!(
+            "[load] decompiles={} one_fn={} addrs={}",
+            defaults.decompiles(),
+            std::env::var_os(kuna_analysis::loader::pe_iat::ONE_FN_ENV).is_some(),
+            args.addrs.len()
+        );
+    }
+    if matches!(defaults, DriverDefaults::Decompile)
+        && std::env::var_os(kuna_analysis::loader::pe_iat::ONE_FN_ENV).is_some()
+    {
         std::env::set_var(kuna_analysis::loader::pe_iat::IAT_THUNKS_ENV, "off");
     }
 
@@ -1935,7 +1945,8 @@ fn load_program_with_rust_profiles(
     // Address queries answer from `.pdata` and the decoder, so they take the
     // pdata-only inventory: the exception table is the compiler's own
     // declaration of every function and its bound.
-    let one_addr = matches!(defaults, DriverDefaults::Decompile) && args.addrs.len() == 1;
+    let one_addr = matches!(defaults, DriverDefaults::Decompile)
+        && std::env::var_os(kuna_analysis::loader::pe_iat::ONE_FN_ENV).is_some();
     if (matches!(defaults, DriverDefaults::Address) || one_addr) && !args.only_declared {
         prog.arch_mut().analysis_pdataonly = true;
     }

@@ -185,6 +185,10 @@ fn slot_ranges<Pe: ImageNtHeaders>(pe: &PeFile<Pe>, ptr: u64) -> Vec<(u64, u64)>
 /// it turns the scan off.
 pub const IAT_THUNKS_ENV: &str = "KUNA_IAT_THUNKS";
 
+/// `decompile` of one named function: the whole-load extras (thunk naming,
+/// discovery) answer nothing about it.
+pub const ONE_FN_ENV: &str = "KUNA_SINGLE_FN";
+
 fn iat_thunks_off() -> bool {
     matches!(
         std::env::var(IAT_THUNKS_ENV).ok().as_deref(),

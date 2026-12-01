@@ -40,6 +40,8 @@ pub struct DecompileArgs {
     pub raw: bool,
     pub regions: bool,
     pub options: Vec<(String, String)>,
+    /// `--only-declared`: keep `.pdata` boundaries, run no discovery pass.
+    pub only_declared: bool,
     /// Run the first by-name attempt with `fast_funcdisc off` after every other
     /// option; a name miss retries without it ([`defers_fast_funcdisc`]).
     pub defer_fast_funcdisc: bool,
@@ -960,6 +962,7 @@ pub fn main(argv: &[String]) -> Result<i32, String> {
     let mut binary: Option<String> = None;
     let mut target: Option<String> = None;
     let mut addr = false;
+    let mut only_declared = false;
     let mut json = false;
     let mut apply_rust_signatures: Option<String> = None;
     let mut bfd_target: Option<String> = None;
@@ -995,6 +998,7 @@ pub fn main(argv: &[String]) -> Result<i32, String> {
         let a = argv[i].as_str();
         match a {
             "--addr" => addr = true,
+            "--only-declared" => only_declared = true,
             "--json" => json = true,
             "--apply-rust-signatures" => {
                 let value = take_value(argv, &mut i, "--apply-rust-signatures")?;
@@ -1206,6 +1210,7 @@ pub fn main(argv: &[String]) -> Result<i32, String> {
         raw,
         regions,
         options,
+        only_declared,
         defer_fast_funcdisc,
         kasserts,
         func_decls,
@@ -1417,8 +1422,20 @@ fn decompile_one(
     args: &AllArgs,
     target: &str,
 ) -> Result<(String, Option<String>), (String, crate::funcdecl::Declared)> {
+    // One function: keep the declared boundaries, skip the whole-image extras.
+    std::env::set_var(kuna_analysis::loader::pe_iat::ONE_FN_ENV, "1");
     let mut prog = decompile_all::load_program(args, DriverDefaults::Decompile)
         .map_err(|message| (message, Default::default()))?;
+    decompile_on(&mut prog, args, target)
+}
+
+/// The decompile itself, over a program a caller already loaded — the session
+/// that answers many functions keeps one, exactly as `decompile-all` does.
+pub(crate) fn decompile_on(
+    prog: &mut kuna_console::engine::ConsoleProgram,
+    args: &AllArgs,
+    target: &str,
+) -> Result<(String, Option<String>), (String, crate::funcdecl::Declared)> {
     let declared = crate::funcdecl::Declared::of(&prog);
     let targets = decompile_all::resolve_targets(&prog, args)
         .map_err(|message| (message, declared.clone()))?;
@@ -1442,7 +1459,7 @@ fn decompile_one(
         return Err((message, declared));
     }
 
-    let funcs = decompile_all::decompile_entries(&mut prog, args, targets, false, true);
+    let funcs = decompile_all::decompile_entries(prog, args, targets, false, true);
     let assertions = prog.assertion_outcomes();
     let mut failure = funcs.iter().find_map(|f| {
         f.error.as_ref().map(|reason| {
@@ -1560,6 +1577,7 @@ mod tests {
             raw: false,
             regions: false,
             options: Vec::new(),
+            only_declared: false,
             defer_fast_funcdisc: false,
             kasserts: Vec::new(),
             func_decls: Vec::new(),

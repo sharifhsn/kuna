@@ -762,11 +762,16 @@ impl ObjectLoadImage {
     /// unreadable file, an unrecognized object format, a non-ELF object, or a
     /// machine with no kuna `.sla`.
     pub fn open(filename: &str) -> KunaResult<ObjectLoadImage> {
-        // Read the image file.
-        let bytes = std::fs::read(filename).map_err(|e| {
+        // Map the image file. It used to be read, and a 120 MB read is a 120 MB
+        // copy into fresh pages; the mapping faults in only what is touched, and
+        // `from_bytes` copies nothing it keeps.
+        let file = std::fs::File::open(filename).map_err(|e| {
             KunaError::lowlevel(format!("Unable to open image file: {filename}: {e}"))
         })?;
-        Self::from_bytes(filename, &bytes)
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| {
+            KunaError::lowlevel(format!("Unable to map image file: {filename}: {e}"))
+        })?;
+        Self::from_bytes(filename, &map)
     }
 
     /// Open from an in-memory image (the testable core of [`Self::open`]).

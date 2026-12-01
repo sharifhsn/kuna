@@ -187,8 +187,11 @@ fn containing(extents: &[(u64, u64, u64)], addr: u64) -> Option<(u64, u64)> {
 pub(crate) use kuna_sleigh::loadimage::section_flags;
 
 /// Load a program for a session: same defaults as the address verbs.
-pub(crate) fn load_for_session(argv: &[String]) -> Result<kuna_console::engine::ConsoleProgram, String> {
-    load(&argv[0], None, Vec::new())
+pub(crate) fn load_for_session(
+    binary: &str,
+    options: Vec<(String, String)>,
+) -> Result<kuna_console::engine::ConsoleProgram, String> {
+    load(binary, None, options)
 }
 
 pub(crate) fn section_at(prog: &kuna_console::engine::ConsoleProgram, vma: u64) -> Option<(u64, u64, u32)> {
