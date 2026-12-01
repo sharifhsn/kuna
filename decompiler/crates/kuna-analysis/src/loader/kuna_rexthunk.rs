@@ -115,17 +115,15 @@ fn fingerprint(code: &[(u64, &[u8])], image: &[(u64, &[u8])], starts: &[u64], wa
     for v in heads.flatten().chain(starts.iter().copied()).chain(sorted) {
         h = mix(h, v);
     }
-    for &(_, data) in image {
-        let (mut a, mut b) = (h, h.rotate_left(32) ^ K);
-        let mut chunks = data.chunks_exact(16);
-        for c in &mut chunks {
-            a = mix(a, u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
-            b = mix(b, u64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]));
+    // Sample, do not hash: the whole image is 10 MB here and this key is taken
+    // about twenty times per load. Section heads, both ends and every 512th byte
+    // are enough to tell two images apart.
+    for &(vma, data) in image {
+        h = mix(h, data.len() as u64);
+        let ends = (data.len().min(4096), &data[data.len().saturating_sub(4096)..]);
+        for &byte in data[..ends.0].iter().chain(ends.1.iter()).chain(data.iter().step_by(512)) {
+            h = mix(h, byte as u64);
         }
-        for &byte in chunks.remainder() {
-            a = mix(a, byte as u64);
-        }
-        h = mix(a, b);
     }
     h
 }

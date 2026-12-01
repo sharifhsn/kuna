@@ -177,6 +177,21 @@ fn slot_ranges<Pe: ImageNtHeaders>(pe: &PeFile<Pe>, ptr: u64) -> Vec<(u64, u64)>
 
 /// Walk the Import Directory of a typed `PeFile`, pairing the INT (names) and IAT
 /// (slot addresses) in lockstep, then decode the `FF 25` thunk veneers and append
+/// Env gate: `KUNA_IAT_THUNKS=off` skips naming the `FF 25` veneers.
+///
+/// Naming them scans every byte of every executable section and every eight-byte
+/// window of the image, which on a 99 MB `.text` is two thirds of a load. An
+/// address query (`kuna extent`/`insns`/`callers`) reads none of the names, so
+/// it turns the scan off.
+pub const IAT_THUNKS_ENV: &str = "KUNA_IAT_THUNKS";
+
+fn iat_thunks_off() -> bool {
+    matches!(
+        std::env::var(IAT_THUNKS_ENV).ok().as_deref(),
+        Some("off") | Some("0") | Some("false")
+    )
+}
+
 /// the exports.  `ptr` is the IAT slot width (8 for PE32+, 4 for PE32).
 fn collect<Pe: ImageNtHeaders>(
     neutral: &object::File,
@@ -199,8 +214,10 @@ fn collect<Pe: ImageNtHeaders>(
     // veneer that jumps through an IAT slot we just named.  Decode the veneers
     // over the executable sections (x86/x64 only — `FF 25` is an x86 opcode; on
     // other arches the call shape differs and this loop simply matches nothing).
-    let starts = super::kuna_rexthunk::declared_starts(neutral, pe, bytes);
-    decode_iat_thunks(neutral, &starts, &slot_to_name, &mut out);
+    if !iat_thunks_off() {
+        let starts = super::kuna_rexthunk::declared_starts(neutral, pe, bytes);
+        decode_iat_thunks(neutral, &starts, &slot_to_name, &mut out);
+    }
 
     // PE exports (additive funcsyms): name + address, registered directly so a
     // call to an exported function of this image resolves.  `relative_address_base`
