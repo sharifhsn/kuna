@@ -2588,6 +2588,23 @@ impl ConsoleProgram {
     /// is useless to a caller that was handed a *site* — an oracle stop point,
     /// a crash rip, an indirect call target — and needs to know which function
     /// it is inside. This is the containing lookup those callers want.
+    /// Fill the declared-extent table from a PE64 exception directory.
+    ///
+    /// The compiler's own function boundaries; no decoding, no discovery.
+    fn fill_pdata_extents(&mut self, bytes: &[u8]) {
+        self.pdata_extents.clear();
+        for (begin, end) in kuna_analysis::entry::pe64_pdata_extents(bytes) {
+            if let Ok(size) = int4::try_from(end.saturating_sub(begin)) {
+                if size > 0 {
+                    self.pdata_extents.insert(begin, size);
+                }
+            }
+        }
+        if !self.pdata_extents.is_empty() {
+            self.declared_revision = next_revision();
+        }
+    }
+
     pub fn declared_extent_containing(&self, vma: u64) -> Option<(u64, u64)> {
         let vma = self.thumb_normalized(vma);
         let (&start, &size) = self.pdata_extents.range(..=vma).next_back()?;
@@ -3496,9 +3513,14 @@ impl ConsoleProgram {
         if self.pending_analysis.is_empty() && self.loader_data_objects.is_empty()
             && rust_profile_request.is_none()
         {
-            // Drop the deferred-Listing stash too: nothing to commit against, and
-            // a session with no analysis tier (XML path) must not build a Listing.
-            self.analysis_image = None;
+            // The exception table is an address query's whole answer, and it
+            // sits below the point this returns from: a pdata-only load (no
+            // discovery passes pending) must fill it here or `extent` resolves
+            // nothing.
+            if let Some((_, bytes, _)) = self.analysis_image.take() {
+                self.fill_pdata_extents(&bytes);
+                self.analysis_image = None;
+            }
             return Ok(());
         }
         let pending = std::mem::take(&mut self.pending_analysis);

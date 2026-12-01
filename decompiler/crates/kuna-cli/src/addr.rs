@@ -90,7 +90,7 @@ fn load(binary: &str, mode: Option<&str>, options: Vec<(String, String)>) -> Res
         options,
         ..Args::serial()
     };
-    crate::decompile_all::load_program(&args, DriverDefaults::Inventory)
+    crate::decompile_all::load_program(&args, DriverDefaults::Address)
 }
 
 /// Decode one instruction at `vma`; `None` where the bytes are not an

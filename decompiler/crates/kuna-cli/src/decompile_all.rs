@@ -1644,6 +1644,10 @@ pub(crate) enum DriverDefaults {
     Functions,
     /// `kuna decompile-all` / `kuna decompile-project` — enumeration plus bodies.
     Decompile,
+    /// `kuna extent` / `insns` / `callers` — address-level questions answered
+    /// from sections, `.pdata` and the decoder. Discovery over a 99 MB `.text`
+    /// is most of a minute per process and buys these verbs nothing.
+    Address,
     /// `kuna xrefs` — a reference query that runs its OWN recursive descent, so
     /// the Listing tier would only decode the program a second time over the
     /// same bytes. It takes the discovery bundle (`funcstart_patterns`, `aif`)
@@ -1919,6 +1923,12 @@ fn load_program_with_rust_profiles(
     // BEFORE the gated analysis commit (the `option` < `read symbols` ordering
     // the script path enforces), so a per-pass gate takes effect.
     apply_runtime_options(&mut prog, &args.options)?;
+    // Address queries answer from `.pdata` and the decoder, so they take the
+    // pdata-only inventory: the exception table is the compiler's own
+    // declaration of every function and its bound.
+    if matches!(defaults, DriverDefaults::Address) && !args.only_declared {
+        prog.arch_mut().analysis_pdataonly = true;
+    }
     if args.only_declared {
         let arch = prog.arch_mut();
         arch.analysis_entry_disc = false;
