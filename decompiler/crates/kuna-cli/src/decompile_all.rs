@@ -1846,6 +1846,13 @@ fn load_program_with_rust_profiles(
     );
 
     let t_load = std::time::Instant::now();
+    // A single-function decompile names nothing through the `FF 25` veneers;
+    // naming them costs two thirds of a load. Reached before bootstrap, which is
+    // where the scan runs.
+    if matches!(defaults, DriverDefaults::Decompile) && args.addrs.len() == 1 {
+        std::env::set_var(kuna_analysis::loader::pe_iat::IAT_THUNKS_ENV, "off");
+    }
+
     let spec_roots = spec_roots(args.sleighpath.as_deref());
     let target = args.target.as_deref().unwrap_or("");
     let mut prog = if args.raw_image && matches!(defaults, DriverDefaults::RawView) {
@@ -1928,7 +1935,8 @@ fn load_program_with_rust_profiles(
     // Address queries answer from `.pdata` and the decoder, so they take the
     // pdata-only inventory: the exception table is the compiler's own
     // declaration of every function and its bound.
-    if matches!(defaults, DriverDefaults::Address) && !args.only_declared {
+    let one_addr = matches!(defaults, DriverDefaults::Decompile) && args.addrs.len() == 1;
+    if (matches!(defaults, DriverDefaults::Address) || one_addr) && !args.only_declared {
         prog.arch_mut().analysis_pdataonly = true;
     }
     if args.only_declared {
