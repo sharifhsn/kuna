@@ -49,6 +49,7 @@ mod specs;
 mod strings;
 mod test;
 mod twins;
+mod family;
 mod unpack;
 mod xrefs;
 
@@ -70,6 +71,7 @@ const COMMANDS: &[(&str, CommandHandler)] = &[
     ("raw-pcode", disassemble::raw_pcode::run),
     ("read", disassemble::run_read),
     ("twins", twins::run),
+    ("family", family::run),
     ("seh", seh::run),
     ("imports", imports::run),
     ("xrefs", xrefs::run),
@@ -187,7 +189,8 @@ fn usage() {
          kuna seh <binary> [--limit N] [--json]
          kuna imports <binary> [--callers] [--module SUBSTR].. [--class CLASSES] [--undocumented] [--limit N] [--json]
 \
-         kuna twins <binary> --define-function S-E|@FILE.. [--min-bytes N] [--json]
+         kuna twins <binary> --define-function S-E|@FILE.. [--min-bytes N] [--json]\n\
+         kuna family <binary> --exemplar <0xaddr|name> --define-function S-E|@FILE.. [--min-bytes N] [--max-bytes N] [--json]
 \
          kuna xrefs <binary> [--isa auto|arm|thumb] (--to <name|0xaddr> | --from <name|0xaddr>) [--json] [--kind call,jump,data,read,write] [--mode auto|reliable|aggressive|fast]\n\
          kuna crypto <binary> [--isa auto|arm|thumb] [--json] [--algorithm SUBSTR] [--section NAME] [--no-xrefs]\n\

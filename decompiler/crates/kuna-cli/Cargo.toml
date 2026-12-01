@@ -71,6 +71,10 @@ name = "seh_cli"
 path = "tests/seh_cli.rs"
 
 [[test]]
+name = "family_cli"
+path = "tests/family_cli.rs"
+
+[[test]]
 name = "twins_cli"
 path = "tests/twins_cli.rs"
 
